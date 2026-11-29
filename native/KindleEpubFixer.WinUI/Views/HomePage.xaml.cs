@@ -1,8 +1,7 @@
-using System.Collections.Specialized;
-using System.ComponentModel;
 using KindleEpubFixer.WinUI.Models;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using KindleEpubFixer.WinUI.Services;
 using KindleEpubFixer.WinUI.ViewModels;
 using Microsoft.UI.Xaml;
@@ -10,6 +9,7 @@ using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.UI.ViewManagement;
 using WinRT.Interop;
 
 namespace KindleEpubFixer.WinUI.Views;
@@ -19,7 +19,9 @@ public sealed partial class HomePage : UserControl
     private readonly MainWindow _window;
     private readonly BackendRunner _backend = new();
     private CancellationTokenSource? _cancellation;
-    private EpubTask? _detailTask;
+    private bool _detailsOpen;
+    private Storyboard? _resultTransition;
+    private bool _closingResult;
     private string _loadedOutputDirectory = string.Empty;
 
     public HomePage(MainWindow window)
@@ -100,7 +102,7 @@ public sealed partial class HomePage : UserControl
         }
 
         var added = candidates.Count(file => ViewModel.AddFile(file.Path));
-        ResultBar.IsOpen = false;
+        DismissResult();
         if (added < candidates.Length)
         {
             ShowResult("部分文件未加入队列", "只接受尚未加入队列的 EPUB 文件。", InfoBarSeverity.Informational);
@@ -127,7 +129,7 @@ public sealed partial class HomePage : UserControl
         var succeeded = 0;
         var failed = 0;
         var hasWarnings = false;
-        ResultBar.IsOpen = false;
+        DismissResult();
         OverallProgress.Value = 0;
         OverallProgress.Visibility = Visibility.Visible;
         BatchStatus.Visibility = Visibility.Visible;
@@ -210,7 +212,17 @@ public sealed partial class HomePage : UserControl
         _cancellation?.Cancel();
     }
 
-    private void SelectAll_Click(object sender, RoutedEventArgs e) => TaskList.SelectAll();
+    private void SelectAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (TaskList.SelectedItems.Count == ViewModel.Tasks.Count)
+        {
+            TaskList.SelectedItems.Clear();
+        }
+        else
+        {
+            TaskList.SelectAll();
+        }
+    }
 
     private void RemoveSelected_Click(object sender, RoutedEventArgs e) => RemoveTasks(TaskList.SelectedItems.OfType<EpubTask>());
 
@@ -220,13 +232,9 @@ public sealed partial class HomePage : UserControl
         {
             foreach (var task in tasks.ToArray())
             {
-                if (task == _detailTask)
-                {
-                    CloseDetails();
-                }
                 ViewModel.Tasks.Remove(task);
             }
-            ResultBar.IsOpen = false;
+            DismissResult();
             UpdateQueue();
         }
     }
@@ -235,9 +243,8 @@ public sealed partial class HomePage : UserControl
     {
         if (_cancellation is null)
         {
-            CloseDetails();
             ViewModel.Tasks.Clear();
-            ResultBar.IsOpen = false;
+            DismissResult();
             UpdateQueue();
         }
     }
@@ -356,7 +363,7 @@ public sealed partial class HomePage : UserControl
 
         var menu = new MenuFlyout();
         var details = new MenuFlyoutItem { Text = "查看详情", Icon = new SymbolIcon(Symbol.Document) };
-        details.Click += (_, _) => OpenDetails(task);
+        details.Click += async (_, _) => await OpenDetailsAsync(task);
         menu.Items.Add(details);
         if (task.IsComplete)
         {
@@ -387,90 +394,33 @@ public sealed partial class HomePage : UserControl
         args.Handled = true;
     }
 
-    private void Details_Click(object sender, RoutedEventArgs e)
+    private async void Details_Click(object sender, RoutedEventArgs e)
     {
         if (sender is HyperlinkButton { Tag: EpubTask task })
         {
-            OpenDetails(task);
+            await OpenDetailsAsync(task);
         }
     }
 
-    private void OpenDetails(EpubTask task)
+    private async Task OpenDetailsAsync(EpubTask task)
     {
-        CloseDetails();
-        _detailTask = task;
-        task.PropertyChanged += Detail_PropertyChanged;
-        task.Logs.CollectionChanged += Detail_LogsChanged;
-        QueueCard.Visibility = Visibility.Collapsed;
-        QueueCommands.Visibility = Visibility.Collapsed;
-        OutputControls.Visibility = Visibility.Collapsed;
-        BatchControls.Visibility = Visibility.Collapsed;
-        DetailsCard.Visibility = Visibility.Visible;
-        DetailName.Text = task.Name;
-        DetailInput.Text = task.FilePath;
-        RefreshDetails();
-        BackToQueueButton.Focus(FocusState.Programmatic);
-        UpdateQueue();
-    }
-
-    private void CloseDetails_Click(object sender, RoutedEventArgs e)
-    {
-        var task = _detailTask;
-        CloseDetails();
-        UpdateQueue();
-        if (task is not null && TaskList.ContainerFromItem(task) is ListViewItem row)
-        {
-            row.Focus(FocusState.Programmatic);
-        }
-    }
-
-    private void CloseDetails()
-    {
-        if (_detailTask is not null)
-        {
-            _detailTask.PropertyChanged -= Detail_PropertyChanged;
-            _detailTask.Logs.CollectionChanged -= Detail_LogsChanged;
-        }
-        _detailTask = null;
-        QueueCard.Visibility = Visibility.Visible;
-        QueueCommands.Visibility = Visibility.Visible;
-        OutputControls.Visibility = Visibility.Visible;
-        BatchControls.Visibility = Visibility.Visible;
-        DetailsCard.Visibility = Visibility.Collapsed;
-    }
-
-    private void Detail_PropertyChanged(object? sender, PropertyChangedEventArgs args) => RefreshDetails();
-
-    private void Detail_LogsChanged(object? sender, NotifyCollectionChangedEventArgs args) => RefreshDetails();
-
-    private void RefreshDetails()
-    {
-        if (_detailTask is not { } task)
+        if (_detailsOpen)
         {
             return;
         }
-        DetailStatus.Text = task.Status;
-        DetailOutput.Text = task.Output;
-        DetailOutputPanel.Visibility = task.IsComplete ? Visibility.Visible : Visibility.Collapsed;
-        CopyDetailLogButton.IsEnabled = task.Logs.Count > 0;
-        DetailLog.Text = task.Logs.Count == 0 ? "开始修复后会在此显示日志。" : string.Join(Environment.NewLine, task.Logs);
-    }
 
-    private void CopyDetailLog_Click(object sender, RoutedEventArgs e)
-    {
-        if (_detailTask is { Logs.Count: > 0 } task)
+        _detailsOpen = true;
+        try
         {
-            var data = new DataPackage();
-            data.SetText(string.Join(Environment.NewLine, task.Logs));
-            Clipboard.SetContent(data);
+            var dialog = new TaskDetailsDialog(task) { XamlRoot = XamlRoot, RequestedTheme = ActualTheme };
+            if (await dialog.ShowDetailsAsync() == ContentDialogResult.Primary)
+            {
+                await OpenOutputAsync(task);
+            }
         }
-    }
-
-    private async void OpenDetailOutput_Click(object sender, RoutedEventArgs e)
-    {
-        if (_detailTask is { } task)
+        finally
         {
-            await OpenOutputAsync(task);
+            _detailsOpen = false;
         }
     }
 
@@ -496,8 +446,9 @@ public sealed partial class HomePage : UserControl
         EmptyState.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
         TaskList.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         AddButton.IsEnabled = !running;
-        SelectAllButton.IsEnabled = count > selected && !running && _detailTask is null;
-        RemoveButton.IsEnabled = selected > 0 && !running && _detailTask is null;
+        SelectAllButton.Content = count > 0 && selected == count ? "取消全选" : "全选";
+        SelectAllButton.IsEnabled = count > 0 && !running;
+        RemoveButton.IsEnabled = selected > 0 && !running;
         ClearButton.IsEnabled = count > 0 && !running;
         OutputDirectoryBox.IsEnabled = !running;
         BrowseOutputButton.IsEnabled = !running;
@@ -509,9 +460,91 @@ public sealed partial class HomePage : UserControl
 
     private void ShowResult(string title, string message, InfoBarSeverity severity)
     {
+        _closingResult = false;
+        var alreadyOpen = ResultBar.IsOpen;
         ResultBar.Title = title;
         ResultBar.Message = message;
         ResultBar.Severity = severity;
+        ResultHost.Visibility = Visibility.Visible;
         ResultBar.IsOpen = true;
+        AnimateResult(show: true, alreadyOpen);
+    }
+
+    private void ResultBar_Closing(InfoBar sender, InfoBarClosingEventArgs args)
+    {
+        if (new UISettings().AnimationsEnabled && (!_closingResult || _resultTransition is not null))
+        {
+            args.Cancel = true;
+            if (!_closingResult)
+            {
+                DispatcherQueue.TryEnqueue(DismissResult);
+            }
+        }
+        else
+        {
+            ResultHost.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void DismissResult()
+    {
+        if (ResultBar.IsOpen && !_closingResult)
+        {
+            _closingResult = true;
+            AnimateResult(show: false, alreadyOpen: true);
+        }
+    }
+
+    private void AnimateResult(bool show, bool alreadyOpen)
+    {
+        var opacity = alreadyOpen ? ResultBar.Opacity : 0;
+        var offset = alreadyOpen ? ResultOffset.Y : -8;
+        _resultTransition?.Stop();
+        if (!new UISettings().AnimationsEnabled)
+        {
+            Finish();
+            return;
+        }
+
+        var transition = new Storyboard();
+        _resultTransition = transition;
+        transition.Children.Add(CreateAnimation(ResultBar, "Opacity", opacity, show ? 1 : 0));
+        transition.Children.Add(CreateAnimation(ResultOffset, "Y", offset, show ? 0 : -8));
+        transition.Completed += (_, _) => Finish();
+        transition.Begin();
+
+        DoubleAnimation CreateAnimation(DependencyObject target, string property, double from, double to)
+        {
+            var animation = new DoubleAnimation
+            {
+                From = from,
+                To = to,
+                Duration = new Duration(TimeSpan.FromMilliseconds(show ? 180 : 130)),
+                EasingFunction = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn },
+                EnableDependentAnimation = true,
+            };
+            Storyboard.SetTarget(animation, target);
+            Storyboard.SetTargetProperty(animation, property);
+            return animation;
+        }
+
+        void Finish()
+        {
+            _resultTransition?.Stop();
+            _resultTransition = null;
+            ResultBar.Opacity = 1;
+            ResultOffset.Y = 0;
+            if (!show)
+            {
+                ResultBar.IsOpen = false;
+                ResultHost.Visibility = Visibility.Collapsed;
+                _closingResult = false;
+            }
+        }
+    }
+
+    private void ResultHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ResultClip.Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
     }
 }

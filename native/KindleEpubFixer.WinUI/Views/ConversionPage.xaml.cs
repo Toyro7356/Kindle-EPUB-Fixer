@@ -34,6 +34,7 @@ public sealed partial class ConversionPage : UserControl
     private readonly BackendRunner _backend = new();
     private CancellationTokenSource? _cancellation;
     private string? _lastOutput;
+    private SourceLoginWindow? _loginWindow;
     private readonly DispatcherQueueTimer _logTimer;
     private readonly Queue<string> _logLines = new();
     private SourceConfig? _source;
@@ -418,173 +419,181 @@ public sealed partial class ConversionPage : UserControl
             : url.AbsolutePath.StartsWith("/detail/", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async void Login_Click(object sender, RoutedEventArgs e)
+    private void Login_Click(object sender, RoutedEventArgs e)
     {
-        var source = _source!;
-        var webView = new WebView2
+        if (_loginWindow is not null)
         {
-            Width = Math.Clamp(XamlRoot.Size.Width - 100, 280, 680),
-            Height = Math.Clamp(XamlRoot.Size.Height - 210, 180, 460),
-            Source = new Uri(source.LoginUrl),
-        };
-        var statusText = new TextBlock
-        {
-            Text = "会自动读取当前 Cookie；如旧登录态已失效，请点击“重新登录”。",
-            TextWrapping = TextWrapping.Wrap,
-        };
-        var content = new Grid { RowSpacing = 10 };
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        content.Children.Add(statusText);
-        Grid.SetRow(webView, 1);
-        content.Children.Add(webView);
-
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            RequestedTheme = ActualTheme,
-            Title = $"{source.DisplayName} 网页登录",
-            Content = content,
-            PrimaryButtonText = "获取 Cookie",
-            SecondaryButtonText = source.SourceId == "masiro"
-                ? "重新登录"
-                : source.AlternateLoginUrl is null ? null : "打开 .one",
-            CloseButtonText = "关闭",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-
-        DispatcherQueueTimer? autoCloseTimer = null;
-        var hasSeenLoginPage = false;
-
-        async Task<bool> CaptureCookiesAsync(bool notify, bool requireLoggedIn, bool autoClose)
-        {
-            try
-            {
-                await webView.EnsureCoreWebView2Async();
-                if (requireLoggedIn && !await LooksLoggedInAsync(webView))
-                {
-                    statusText.Text = "等待登录完成。登录成功后会自动读取 Cookie。";
-                    return false;
-                }
-
-                var cookieText = await ReadCookieHeaderAsync(webView, source);
-                if (string.IsNullOrWhiteSpace(cookieText))
-                {
-                    if (notify)
-                    {
-                        statusText.Text = "还没有读取到 Cookie，请确认页面已经完成登录。";
-                    }
-                    return false;
-                }
-
-                CookieBox.Password = cookieText;
-                UserAgentBox.Text = await ReadBrowserUserAgentAsync(webView);
-                if (!SaveCookiePreference())
-                {
-                    statusText.Text = "已读取登录信息，保存失败。";
-                    return false;
-                }
-                statusText.Text = autoClose
-                    ? "已读取新的 Cookie。窗口会自动关闭。"
-                    : "已刷新当前 Cookie。若请求仍被拒绝，请点击“重新登录”清除旧会话。";
-                if (notify)
-                {
-                    ShowResult($"已获取 {source.DisplayName} 登录信息", "", InfoBarSeverity.Success);
-                }
-
-                if (autoClose)
-                {
-                    autoCloseTimer ??= DispatcherQueue.CreateTimer();
-                    autoCloseTimer.Interval = TimeSpan.FromMilliseconds(450);
-                    autoCloseTimer.Tick += (_, _) =>
-                    {
-                        autoCloseTimer.Stop();
-                        dialog.Hide();
-                    };
-                    autoCloseTimer.Start();
-                }
-                return true;
-            }
-            catch (Exception exc)
-            {
-                statusText.Text = $"读取 Cookie 失败：{exc.Message}";
-                return false;
-            }
+            _loginWindow.Activate();
+            return;
         }
 
-        webView.NavigationCompleted += async (_, _) =>
+        var source = _source!;
+        var isMasiro = source == MasiroConfig;
+        var login = new SourceLoginWindow(_window, ActualTheme, $"{source.DisplayName} 网页登录",
+            isMasiro ? "重新登录" : source.AlternateLoginUrl is not null ? "打开 .one" : null);
+        var browser = login.Browser;
+        var sawLoginPage = false;
+        var capturing = false;
+        var closed = false;
+        _loginWindow = login;
+        UpdateStartButton();
+        login.Status.Text = "请在网页中登录，也可以手动获取当前会话的 Cookie。";
+        login.Closed += (_, _) =>
         {
-            if (webView.Source is null)
+            closed = true;
+            _loginWindow = null;
+            UpdateStartButton();
+        };
+
+        async Task CaptureAsync(bool closeAfterCapture)
+        {
+            if (capturing || closed)
             {
                 return;
             }
 
-            if (source.Hosts.Contains(webView.Source.Host, StringComparer.OrdinalIgnoreCase))
+            capturing = true;
+            login.Capture.IsEnabled = false;
+            login.Alternate.IsEnabled = false;
+            try
             {
-                if (!await LooksLoggedInAsync(webView))
+                if (browser.Source is not { } current || !source.Hosts.Contains(current.Host, StringComparer.OrdinalIgnoreCase))
                 {
-                    hasSeenLoginPage = true;
-                    statusText.Text = "等待登录完成。成功后会自动读取新的 Cookie。";
+                    login.Status.Text = $"请先打开 {source.DisplayName} 的登录页面。";
                     return;
                 }
 
-                await CaptureCookiesAsync(
-                    notify: false,
-                    requireLoggedIn: false,
-                    autoClose: hasSeenLoginPage);
+                var cookieText = await ReadCookieHeaderAsync(browser, source);
+                var userAgent = isMasiro ? await ReadBrowserUserAgentAsync(browser) : string.Empty;
+                if (closed)
+                {
+                    return;
+                }
+                if (string.IsNullOrWhiteSpace(cookieText))
+                {
+                    login.Status.Text = "尚未读取到 Cookie，请确认已在网页中完成登录。";
+                    return;
+                }
+
+                CookieBox.Password = cookieText;
+                UserAgentBox.Text = userAgent;
+                if (!SaveCookiePreference())
+                {
+                    login.Status.Text = "已读取登录信息，保存失败。";
+                    return;
+                }
+
+                if (closeAfterCapture)
+                {
+                    ShowResult($"已获取 {source.DisplayName} 登录信息", "", InfoBarSeverity.Success);
+                    login.Close();
+                    _window.Activate();
+                }
+                else
+                {
+                    login.Status.Text = "已读取当前会话。可继续使用此会话或在网页中重新登录。";
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!closed)
+                {
+                    login.Status.Text = $"读取 Cookie 失败：{ex.Message}";
+                }
+            }
+            finally
+            {
+                if (!closed)
+                {
+                    capturing = false;
+                    login.Capture.IsEnabled = true;
+                    login.Alternate.IsEnabled = true;
+                }
+            }
+        }
+
+        browser.NavigationCompleted += async (_, args) =>
+        {
+            if (closed || browser.Source is not { } current
+                || !source.Hosts.Contains(current.Host, StringComparer.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            if (!args.IsSuccess)
+            {
+                login.Status.Text = $"网页加载失败（{args.WebErrorStatus}）。";
+                return;
+            }
+
+            var loggedIn = await LooksLoggedInAsync(browser);
+            if (closed)
+            {
+                return;
+            }
+            if (loggedIn)
+            {
+                await CaptureAsync(closeAfterCapture: sawLoginPage);
+            }
+            else
+            {
+                sawLoginPage = true;
+                login.Status.Text = "等待网页登录完成…";
             }
         };
-
-        dialog.PrimaryButtonClick += async (_, args) =>
+        login.Capture.Click += async (_, _) => await CaptureAsync(closeAfterCapture: true);
+        login.Alternate.Click += async (_, _) =>
         {
-            var deferral = args.GetDeferral();
-            args.Cancel = !await CaptureCookiesAsync(notify: true, requireLoggedIn: false, autoClose: true);
-            deferral.Complete();
-        };
-        dialog.SecondaryButtonClick += async (_, args) =>
-        {
-            args.Cancel = true;
-            if (source.SourceId == "masiro")
+            if (source.AlternateLoginUrl is not null)
             {
-                try
+                browser.Source = new Uri(source.AlternateLoginUrl);
+                login.Status.Text = "已切换到备用登录页。";
+                return;
+            }
+
+            login.Alternate.IsEnabled = false;
+            login.Capture.IsEnabled = false;
+            try
+            {
+                await browser.EnsureCoreWebView2Async();
+                var manager = browser.CoreWebView2.CookieManager;
+                foreach (var baseUrl in source.CookieBaseUrls)
                 {
-                    await webView.EnsureCoreWebView2Async();
-                    var manager = webView.CoreWebView2.CookieManager;
-                    foreach (var baseUrl in source.CookieBaseUrls)
+                    var cookies = await manager.GetCookiesAsync(baseUrl);
+                    if (closed)
                     {
-                        foreach (var cookie in await manager.GetCookiesAsync(baseUrl))
-                        {
-                            manager.DeleteCookie(cookie);
-                        }
+                        return;
                     }
-                    CookieBox.Password = string.Empty;
-                    UserAgentBox.Text = string.Empty;
-                    SaveCookiePreference();
-                    hasSeenLoginPage = true;
-                    statusText.Text = "旧 Cookie 已清除，请在网页中重新登录。";
-                    webView.CoreWebView2.Navigate(source.LoginUrl);
+                    foreach (var cookie in cookies)
+                    {
+                        manager.DeleteCookie(cookie);
+                    }
                 }
-                catch (Exception exc)
+                CookieBox.Password = string.Empty;
+                UserAgentBox.Text = string.Empty;
+                SaveCookiePreference();
+                sawLoginPage = true;
+                login.Status.Text = "旧会话已清除，请在网页中重新登录。";
+                browser.CoreWebView2.Navigate(source.LoginUrl);
+            }
+            catch (Exception ex)
+            {
+                if (!closed)
                 {
-                    statusText.Text = $"清除旧登录态失败：{exc.Message}";
+                    login.Status.Text = $"清除旧登录态失败：{ex.Message}";
                 }
             }
-            else if (source.AlternateLoginUrl is not null)
+            finally
             {
-                webView.Source = new Uri(source.AlternateLoginUrl);
-                statusText.Text = "已切换到备用登录页。登录完成后会自动读取 Cookie。";
+                if (!closed)
+                {
+                    login.Alternate.IsEnabled = true;
+                    login.Capture.IsEnabled = true;
+                }
             }
         };
 
-        try
-        {
-            await dialog.ShowAsync();
-        }
-        finally
-        {
-            autoCloseTimer?.Stop();
-            webView.Close();
-        }
+        browser.Source = new Uri(source.LoginUrl);
+        login.Activate();
     }
 
     private static async Task<bool> LooksLoggedInAsync(WebView2 webView)
@@ -647,7 +656,7 @@ public sealed partial class ConversionPage : UserControl
     private void UpdateStartButton()
     {
         var running = _cancellation is not null;
-        SourcePicker.IsEnabled = !running;
+        SourcePicker.IsEnabled = !running && _loginWindow is null;
         AutoPurchaseBox.IsEnabled = !running;
         UrlBox.IsEnabled = !running;
         MaxChaptersBox.IsEnabled = !running;
@@ -655,7 +664,7 @@ public sealed partial class ConversionPage : UserControl
         BrowseButton.IsEnabled = !running;
         AccountSettings.IsEnabled = !running;
         StartButton.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
-        StartButton.IsEnabled = !string.IsNullOrWhiteSpace(UrlBox.Text);
+        StartButton.IsEnabled = _loginWindow is null && !string.IsNullOrWhiteSpace(UrlBox.Text);
         CancelButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         StatusText.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         Progress.Visibility = StatusText.Visibility;

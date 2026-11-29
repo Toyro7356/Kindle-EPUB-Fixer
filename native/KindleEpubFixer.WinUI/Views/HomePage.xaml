@@ -16,7 +16,7 @@
             <TextBlock Text="修复电子书与 Kindle 和 Send to Kindle 的兼容性问题。" Style="{StaticResource SecondaryTextStyle}" />
         </StackPanel>
 
-        <StackPanel x:Name="QueueCommands" Grid.Row="1" Spacing="6">
+        <StackPanel Grid.Row="1" Spacing="6">
             <TextBlock x:Name="QueueTitle" Text="文件队列" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button x:Name="AddButton" Click="AddFiles_Click" AutomationProperties.Name="添加 EPUB 文件">
@@ -25,13 +25,13 @@
                         <TextBlock Text="添加文件" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="SelectAllButton" Content="全选" Click="SelectAll_Click" IsEnabled="False" />
+                <Button x:Name="SelectAllButton" Content="全选" MinWidth="80" Click="SelectAll_Click" IsEnabled="False" />
                 <Button x:Name="RemoveButton" Content="移除所选" Click="RemoveSelected_Click" IsEnabled="False" />
                 <Button x:Name="ClearButton" Content="清空队列" Click="ClearList_Click" IsEnabled="False" />
             </StackPanel>
         </StackPanel>
 
-        <Border x:Name="QueueCard" Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0"
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0"
                 AllowDrop="True" DragOver="Queue_DragOver" Drop="Queue_Drop">
             <Grid>
                 <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,8" Spacing="8">
@@ -75,37 +75,18 @@
             </Grid>
         </Border>
 
-        <Border x:Name="DetailsCard" Grid.Row="2" Style="{StaticResource CardStyle}" Visibility="Collapsed">
-            <Grid RowSpacing="8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-                <Button x:Name="BackToQueueButton" Content="返回队列" Click="CloseDetails_Click" />
-                <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Spacing="8">
-                        <TextBlock x:Name="DetailName" Style="{StaticResource SectionHeadingStyle}" IsTextSelectionEnabled="True" />
-                        <TextBlock x:Name="DetailStatus" Style="{StaticResource SecondaryTextStyle}" AutomationProperties.LiveSetting="Polite" />
-                        <TextBlock Text="原文件" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                        <TextBlock x:Name="DetailInput" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                        <StackPanel x:Name="DetailOutputPanel" Spacing="4" Visibility="Collapsed">
-                            <TextBlock Text="输出文件" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                            <TextBlock x:Name="DetailOutput" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                            <Button Content="打开输出文件夹" Click="OpenDetailOutput_Click" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="修复日志" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                            <Button x:Name="CopyDetailLogButton" Content="复制日志" Click="CopyDetailLog_Click" IsEnabled="False" />
-                        </StackPanel>
-                        <TextBlock x:Name="DetailLog" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                    </StackPanel>
-                </ScrollViewer>
-            </Grid>
-        </Border>
-
         <StackPanel Grid.Row="3" Spacing="8">
-            <InfoBar x:Name="ResultBar" IsOpen="False" IsClosable="True" />
-            <StackPanel x:Name="OutputControls" Spacing="4">
+            <Grid x:Name="ResultHost" Visibility="Collapsed" SizeChanged="ResultHost_SizeChanged">
+                <Grid.Clip>
+                    <RectangleGeometry x:Name="ResultClip" />
+                </Grid.Clip>
+                <InfoBar x:Name="ResultBar" IsClosable="True" Closing="ResultBar_Closing">
+                    <InfoBar.RenderTransform>
+                        <TranslateTransform x:Name="ResultOffset" />
+                    </InfoBar.RenderTransform>
+                </InfoBar>
+            </Grid>
+            <StackPanel Spacing="4">
                 <TextBlock Text="输出位置" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
@@ -121,7 +102,7 @@
                     <Button x:Name="ResetOutputButton" Grid.Column="3" Content="恢复默认" Click="ResetOutput_Click" />
                 </Grid>
             </StackPanel>
-            <Grid x:Name="BatchControls" ColumnSpacing="12">
+            <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />

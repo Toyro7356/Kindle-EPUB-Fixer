@@ -1,0 +1,33 @@
+<Window
+    x:Class="KindleEpubFixer.WinUI.Views.SourceLoginWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="LayoutRoot" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" RowSpacing="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="LoginStatus" Margin="16,12,16,0" Style="{StaticResource SecondaryTextStyle}"
+                   AutomationProperties.LiveSetting="Polite" />
+
+        <ScrollViewer x:Name="BrowserScroll" Grid.Row="1" Margin="16,0" HorizontalScrollMode="Enabled"
+                      HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled"
+                      VerticalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch"
+                      VerticalContentAlignment="Stretch" ZoomMode="Disabled">
+            <WebView2 x:Name="BrowserView" MinWidth="900" AutomationProperties.Name="书源登录网页" />
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Margin="16,0,16,12" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="CaptureButton" Content="获取 Cookie" Style="{ThemeResource AccentButtonStyle}" />
+                <Button x:Name="AlternateButton" />
+            </StackPanel>
+            <Button Grid.Column="1" Content="关闭" Click="Close_Click" />
+        </Grid>
+    </Grid>
+</Window>
