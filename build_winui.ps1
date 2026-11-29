@@ -51,14 +51,13 @@ if ($LASTEXITCODE -ne 0) {
     throw "WinUI publish failed with exit code $LASTEXITCODE"
 }
 
-$buildRoot = Join-Path $root "native\KindleEpubFixer.WinUI\bin\$Configuration\net10.0-windows10.0.26100.0\win-x64"
-$publishRoot = Join-Path $buildRoot "publish"
-if (-not (Test-Path $publishRoot)) {
-    $publishRoot = Get-ChildItem (Join-Path $root "native\KindleEpubFixer.WinUI\bin") -Directory -Recurse |
-        Where-Object { $_.FullName -like "*\win-x64\publish" } |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1 -ExpandProperty FullName
-    $buildRoot = Split-Path $publishRoot -Parent
+$buildRoot = & $dotnet msbuild $project -nologo "-p:Configuration=$Configuration" -p:RuntimeIdentifier=win-x64 -p:SelfContained=true -getProperty:TargetDir
+if ($LASTEXITCODE -ne 0 -or -not $buildRoot) {
+    throw "Cannot determine the WinUI build output directory"
+}
+$publishRoot = Join-Path $buildRoot.Trim() "publish"
+if (-not (Test-Path -LiteralPath $publishRoot -PathType Container)) {
+    throw "WinUI publish output was not found at $publishRoot"
 }
 
 $payloadRoot = Join-Path $root "dist\InstallerPayload"

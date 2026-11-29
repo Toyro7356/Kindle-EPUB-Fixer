@@ -151,11 +151,74 @@ Flow:
 4. 读取器提取元数据、封面、目录、章节和图片。
 5. Reader returns a normalized `NovelBook`.
 6. 读取器返回统一的 `NovelBook`。
-7. `KindleNovelEpubConverter` generates EPUB structure directly.
-8. `KindleNovelEpubConverter` 直接生成 EPUB 结构。
-9. The generated EPUB is validated.
-10. 校验生成的 EPUB。
+7. Source-specific chapter CSS and assets, such as ESJZone scrambled fonts, are attached to the relevant chapters only.
+8. 站点特定的章节 CSS 和资源（例如 ESJZone 混淆字体）只挂载到对应章节。
+9. `KindleNovelEpubConverter` generates EPUB structure directly.
+10. `KindleNovelEpubConverter` 直接生成 EPUB 结构。
+11. The generated EPUB is validated.
+12. 校验生成的 EPUB。
 
 This keeps website-specific logic separate from Kindle EPUB generation.
 
 这样可以把站点解析逻辑和 Kindle EPUB 生成逻辑分开。
+
+## Web Novel Source Architecture
+
+The web-novel path is split into reusable layers:
+
+- `novel_source.py`: normalized book, chapter, asset, source, and read-option models.
+- `novel_build.py`: shared build orchestration, chapter selection, normal/slow chapter scheduling, retry handling, and EPUB conversion handoff.
+- `source_registry.py`: maps source ids such as `esjzone` to source adapters.
+- `sources/esjzone/`: ESJZone adapter package with client, parser, asset, chapter processor, model, and source modules.
+- `sources/masiro/`: authenticated Masiro adapter with Cookie/User-Agent HTTP access, detail and chapter parsing, and image packaging.
+- `novel_epub.py`: site-independent EPUB writer.
+
+A future website should implement a source adapter that returns `NovelBook` data and should reuse the shared chapter scheduler and EPUB writer instead of duplicating conversion logic.
+
+## Chapter Fetch Scheduler
+
+Web-novel chapter fetching uses two queues:
+
+1. The normal queue handles ordinary chapters with `chapter_workers` workers and `chapter_timeout_seconds` timeout.
+2. Chapters that time out, or explicitly report slow behavior, move to the slow queue.
+3. The slow queue uses `slow_chapter_workers` workers and `slow_chapter_timeout_seconds` timeout, so slow chapters do not occupy normal queue slots.
+4. Non-timeout failures retry up to `chapter_retries` times.
+5. Chapters that still fail are skipped and logged; the book continues as long as at least one chapter succeeds.
+6. Prepared chapters are written in original chapter order, even when fetches complete out of order.
+
+Default values are conservative: 4 normal workers, 2 slow workers, 12 seconds for normal timeout, 60 seconds for slow timeout, and 2 retries.
+
+## ESJZone Scrambled Fonts / ESJZone 混淆字体
+
+Some ESJZone chapters render readable text only through a page-specific `@font-face` data font.
+
+部分 ESJZone 章节依赖每页特定的 `@font-face` data 字体才能显示正确文本。
+
+For those chapters, the reader:
+
+对应章节的读取器会：
+
+1. Extract the `data:text/css` font rule from the chapter page.
+2. 从章节页面提取 `data:text/css` 字体规则。
+3. Decode the embedded WOFF2 font and save it as an EPUB font asset.
+4. 解码内嵌 WOFF2 字体并保存为 EPUB 字体资源。
+5. Add chapter-level CSS that references the packaged font through a relative EPUB path.
+6. 添加章节级 CSS，通过 EPUB 相对路径引用已打包字体。
+7. Apply the font only to the affected chapter body.
+8. 只对受影响章节正文套用该字体。
+
+The extracted font is normalized for reading engines: WOFF2 compression is removed, CID-keyed CFF markers are converted away when present, and GSUB substitution tables are dropped so Kindle/Calibre render the same scrambled cmap glyphs as the web page instead of partially substituting them back.
+
+Chapters without such a font keep the normal generated styling and receive no extra font asset.
+
+没有此类字体的章节保持普通生成样式，不会额外添加字体资源。
+
+## Masiro Authentication and Access
+
+Masiro pages require an authenticated browser session. The desktop login window captures the site Cookie and the matching browser User-Agent because Cloudflare may validate both values. The backend uses those values only for Masiro requests.
+
+The adapter reads metadata from `novelView`, collects chapter links from the episode lists or embedded chapter JSON, and extracts readable content from `.box-body.nvl-content`. Automatic purchase is disabled by default, so priced entries are skipped without a request.
+
+When the user enables automatic purchase, WinUI first runs a read-only preview for the selected range. It shows the paid chapter count, total cost, and account balance, and requires an explicit confirmation. The confirmed total becomes a backend hard budget. For each priced chapter, the backend verifies the official payment page fields and CSRF token before posting to `/admin/pay`; it stops if the price or chapter id changes. Ambiguous network responses are verified with a read-only chapter request and are never retried as another payment POST.
+
+Masiro also applies a source-wide request gate: at most two normal chapter workers are used, request starts are spaced apart, and any HTTP 429 response creates one shared cooldown for all workers. The client honors `Retry-After` when supplied and otherwise uses bounded increasing delays.

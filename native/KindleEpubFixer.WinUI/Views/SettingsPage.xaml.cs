@@ -10,157 +10,191 @@ namespace KindleEpubFixer.WinUI.Views;
 
 public sealed partial class SettingsPage : UserControl
 {
-    private readonly SettingsStore _settings = new();
+    private readonly MainWindow _window;
+    private bool _loading = true;
 
-    public SettingsPage()
+    public SettingsPage(MainWindow window)
     {
+        _window = window;
         InitializeComponent();
-        _settings.LoadAppSettings();
-        DefaultOutputBox.Text = _settings.DefaultOutputDirectory;
-        foreach (var alias in _settings.LoadAliases())
+        ThemePicker.SelectedItem = ThemePicker.Items.OfType<ComboBoxItem>().First(item => Equals(item.Tag, window.Settings.Theme));
+        try
         {
-            Aliases.Add(alias);
+            foreach (var alias in window.Settings.LoadAliases())
+            {
+                Aliases.Add(alias);
+            }
         }
+        catch (Exception ex)
+        {
+            ShowError("无法读取字体回退规则", ex);
+        }
+        _loading = false;
     }
 
     public ObservableCollection<FontAlias> Aliases { get; } = new();
 
-    public event EventHandler? SettingsSaved;
-
-    private async void ChooseOutput_Click(object sender, RoutedEventArgs e)
+    private void ThemePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        var picker = new FolderPicker();
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.MainWindowInstance));
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null)
+        if (_loading || ThemePicker.SelectedItem is not ComboBoxItem { Tag: string theme })
         {
-            DefaultOutputBox.Text = folder.Path;
-            SaveDefaultOutput();
+            return;
         }
-    }
 
-    private async void SaveDefaultOutput_Click(object sender, RoutedEventArgs e)
-    {
-        SaveDefaultOutput();
-        await ShowMessageAsync("默认位置已保存", string.Empty, InfoBarSeverity.Success);
-    }
-
-    private async void ClearDefaultOutput_Click(object sender, RoutedEventArgs e)
-    {
-        DefaultOutputBox.Text = string.Empty;
-        SaveDefaultOutput();
-        await ShowMessageAsync("默认位置已清除", string.Empty, InfoBarSeverity.Informational);
+        var previous = _window.Settings.Theme;
+        _window.Settings.Theme = theme;
+        try
+        {
+            _window.Settings.SaveAppSettings();
+            _window.ApplyTheme();
+        }
+        catch (Exception ex)
+        {
+            _window.Settings.Theme = previous;
+            _loading = true;
+            ThemePicker.SelectedItem = ThemePicker.Items.OfType<ComboBoxItem>().First(item => Equals(item.Tag, previous));
+            _loading = false;
+            ShowError("无法保存应用主题", ex);
+        }
     }
 
     private async void AddFonts_Click(object sender, RoutedEventArgs e)
     {
-        var picker = new FileOpenPicker();
-        foreach (var extension in new[] { ".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2" })
+        try
         {
-            picker.FileTypeFilter.Add(extension);
-        }
+            var picker = new FileOpenPicker();
+            foreach (var extension in new[] { ".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2" })
+            {
+                picker.FileTypeFilter.Add(extension);
+            }
 
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.MainWindowInstance));
-        var files = await picker.PickMultipleFilesAsync();
-        var copied = 0;
-        foreach (var file in files)
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+            var files = await picker.PickMultipleFilesAsync();
+            foreach (var file in files)
+            {
+                var target = Path.Combine(AppPaths.UserFontsDirectory, file.Name);
+                if (!string.Equals(file.Path, target, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Copy(file.Path, target, overwrite: true);
+                }
+            }
+
+            if (files.Count > 0)
+            {
+                ShowResult("字体已导入", $"共 {files.Count} 个字体文件。", InfoBarSeverity.Success);
+            }
+        }
+        catch (Exception ex)
         {
-            var target = Path.Combine(AppPaths.UserFontsDirectory, Path.GetFileName(file.Path));
-            File.Copy(file.Path, target, overwrite: true);
-            copied++;
+            ShowError("字体导入中断", ex);
         }
-
-        await ShowMessageAsync("字体已添加", $"{copied} 个字体", InfoBarSeverity.Success);
     }
 
-    private async void AddAlias_Click(object sender, RoutedEventArgs e)
-    {
-        var values = await ShowAliasDialogAsync("新增回落");
-        if (values is not null)
-        {
-            Aliases.Add(new FontAlias(values.Value.Family, values.Value.Fallbacks));
-        }
-    }
+    private async void AddAlias_Click(object sender, RoutedEventArgs e) => await EditAliasAsync(null);
 
     private async void EditAlias_Click(object sender, RoutedEventArgs e)
     {
-        if (AliasList.SelectedItem is not FontAlias alias)
+        if (AliasList.SelectedItem is FontAlias alias)
         {
-            await ShowMessageAsync("请先选择一条回落", string.Empty, InfoBarSeverity.Warning);
-            return;
-        }
-
-        var values = await ShowAliasDialogAsync("编辑回落", alias.Family, alias.Fallbacks);
-        if (values is not null)
-        {
-            alias.Family = values.Value.Family;
-            alias.Fallbacks = values.Value.Fallbacks;
+            await EditAliasAsync(alias);
         }
     }
 
-    private async void DeleteAlias_Click(object sender, RoutedEventArgs e)
+    private async Task EditAliasAsync(FontAlias? alias)
     {
-        if (AliasList.SelectedItem is not FontAlias alias)
-        {
-            await ShowMessageAsync("请先选择一条回落", string.Empty, InfoBarSeverity.Warning);
-            return;
-        }
-
-        Aliases.Remove(alias);
-    }
-
-    private async void SaveSettings_Click(object sender, RoutedEventArgs e)
-    {
-        SaveDefaultOutput();
-        _settings.SaveAliases(Aliases);
-        await ShowMessageAsync("设置已保存", string.Empty, InfoBarSeverity.Success);
-    }
-
-    private void SaveDefaultOutput()
-    {
-        _settings.DefaultOutputDirectory = DefaultOutputBox.Text.Trim();
-        _settings.SaveAppSettings();
-        SettingsSaved?.Invoke(this, EventArgs.Empty);
-    }
-
-    private async Task<(string Family, string Fallbacks)?> ShowAliasDialogAsync(string title, string family = "", string fallbacks = "")
-    {
-        var familyBox = new TextBox { Header = "字体名或书内别名", Text = family, PlaceholderText = "例如：仿宋、DK-XiaoBiaoSong、YouYuan" };
-        var fallbackBox = new TextBox { Header = "回落链，用英文逗号分隔", Text = fallbacks, PlaceholderText = "例如：Zhuque Fangsong (technical preview), serif" };
-        var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(familyBox);
-        panel.Children.Add(fallbackBox);
-
+        var familyBox = new TextBox { Header = "原字体名", Text = alias?.Family ?? "", PlaceholderText = "例如：仿宋" };
+        var fallbackBox = new TextBox { Header = "替代字体（用英文逗号分隔）", Text = alias?.Fallbacks ?? "", PlaceholderText = "例如：Zhuque Fangsong, serif" };
+        var validation = new InfoBar { Severity = InfoBarSeverity.Warning, IsClosable = false };
+        var panel = new StackPanel { Spacing = 12, Children = { familyBox, fallbackBox, validation } };
         var dialog = new ContentDialog
         {
-            Title = title,
+            Title = alias is null ? "添加字体回退规则" : "编辑字体回退规则",
             Content = panel,
             PrimaryButtonText = "保存",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = ActualTheme,
             XamlRoot = XamlRoot,
         };
-        var result = await dialog.ShowAsync();
-        if (result != ContentDialogResult.Primary)
+        dialog.PrimaryButtonClick += (_, args) =>
         {
-            return null;
-        }
+            var family = familyBox.Text.Trim();
+            var fallbacks = fallbackBox.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (family.Length == 0 || fallbacks.Length == 0)
+            {
+                validation.Title = "请填写原字体名和至少一个替代字体";
+                validation.IsOpen = true;
+                args.Cancel = true;
+                return;
+            }
+            if (Aliases.Any(other => other != alias && string.Equals(other.Family, family, StringComparison.OrdinalIgnoreCase)))
+            {
+                validation.Title = "此字体已有回退规则";
+                validation.IsOpen = true;
+                args.Cancel = true;
+                return;
+            }
 
-        var newFamily = familyBox.Text.Trim();
-        var newFallbacks = fallbackBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(newFamily) || string.IsNullOrWhiteSpace(newFallbacks))
-        {
-            await ShowMessageAsync("信息不完整", "请填写字体名和回落链。", InfoBarSeverity.Warning);
-            return null;
-        }
+            var updated = new FontAlias(family, string.Join(", ", fallbacks));
+            var next = alias is null ? Aliases.Append(updated) : Aliases.Select(item => item == alias ? updated : item);
+            if (!TrySaveAliases(next))
+            {
+                validation.Title = SettingsResult.Title;
+                validation.Message = SettingsResult.Message;
+                validation.IsOpen = true;
+                args.Cancel = true;
+                return;
+            }
 
-        return (newFamily, newFallbacks);
+            if (alias is null)
+            {
+                Aliases.Add(updated);
+            }
+            else
+            {
+                alias.Family = updated.Family;
+                alias.Fallbacks = updated.Fallbacks;
+            }
+        };
+        await dialog.ShowAsync();
     }
 
-    private Task ShowMessageAsync(string title, string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
+    private void DeleteAlias_Click(object sender, RoutedEventArgs e)
     {
-        App.MainWindowInstance?.ShowNotification(title, message, severity);
-        return Task.CompletedTask;
+        if (AliasList.SelectedItem is FontAlias alias && TrySaveAliases(Aliases.Where(item => item != alias)))
+        {
+            Aliases.Remove(alias);
+        }
+    }
+
+    private void AliasList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        EditAliasButton.IsEnabled = AliasList.SelectedItem is FontAlias;
+        DeleteAliasButton.IsEnabled = EditAliasButton.IsEnabled;
+    }
+
+    private bool TrySaveAliases(IEnumerable<FontAlias> aliases)
+    {
+        try
+        {
+            _window.Settings.SaveAliases(aliases);
+            SettingsResult.IsOpen = false;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowError("无法保存字体回退规则", ex);
+            return false;
+        }
+    }
+
+    private void ShowError(string title, Exception ex) => ShowResult(title, ex.Message, InfoBarSeverity.Error);
+
+    private void ShowResult(string title, string message, InfoBarSeverity severity)
+    {
+        SettingsResult.Title = title;
+        SettingsResult.Message = message;
+        SettingsResult.Severity = severity;
+        SettingsResult.IsOpen = true;
     }
 }

@@ -8,8 +8,12 @@ public sealed class SettingsStore
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public string DefaultOutputDirectory { get; set; } = string.Empty;
+    public string Theme { get; set; } = "system";
     public bool RememberEsjzoneCookie { get; set; }
     public string EsjzoneCookie { get; set; } = string.Empty;
+    public bool RememberMasiroCookie { get; set; }
+    public string MasiroCookie { get; set; } = string.Empty;
+    public string MasiroUserAgent { get; set; } = string.Empty;
 
     public List<FontAlias> LoadAliases()
     {
@@ -40,8 +44,12 @@ public sealed class SettingsStore
     public void LoadAppSettings()
     {
         DefaultOutputDirectory = string.Empty;
+        Theme = "system";
         RememberEsjzoneCookie = false;
         EsjzoneCookie = string.Empty;
+        RememberMasiroCookie = false;
+        MasiroCookie = string.Empty;
+        MasiroUserAgent = string.Empty;
         if (!File.Exists(AppPaths.AppSettingsPath))
         {
             return;
@@ -54,6 +62,15 @@ public sealed class SettingsStore
             {
                 DefaultOutputDirectory = output.GetString() ?? string.Empty;
             }
+            if (doc.RootElement.TryGetProperty("theme", out var theme) && theme.ValueKind == JsonValueKind.String)
+            {
+                Theme = theme.GetString() switch
+                {
+                    "light" => "light",
+                    "dark" => "dark",
+                    _ => "system",
+                };
+            }
             if (doc.RootElement.TryGetProperty("remember_esjzone_cookie", out var remember))
             {
                 RememberEsjzoneCookie = remember.ValueKind == JsonValueKind.True;
@@ -62,12 +79,28 @@ public sealed class SettingsStore
             {
                 EsjzoneCookie = cookie.GetString() ?? string.Empty;
             }
+            if (doc.RootElement.TryGetProperty("remember_masiro_cookie", out var rememberMasiro))
+            {
+                RememberMasiroCookie = rememberMasiro.ValueKind == JsonValueKind.True;
+            }
+            if (doc.RootElement.TryGetProperty("masiro_cookie", out var masiroCookie))
+            {
+                MasiroCookie = masiroCookie.GetString() ?? string.Empty;
+            }
+            if (doc.RootElement.TryGetProperty("masiro_user_agent", out var masiroUserAgent))
+            {
+                MasiroUserAgent = masiroUserAgent.GetString() ?? string.Empty;
+            }
         }
         catch (JsonException)
         {
             DefaultOutputDirectory = string.Empty;
+            Theme = "system";
             RememberEsjzoneCookie = false;
             EsjzoneCookie = string.Empty;
+            RememberMasiroCookie = false;
+            MasiroCookie = string.Empty;
+            MasiroUserAgent = string.Empty;
         }
     }
 
@@ -76,8 +109,12 @@ public sealed class SettingsStore
         var payload = new Dictionary<string, object?>
         {
             ["default_output_dir"] = DefaultOutputDirectory,
+            ["theme"] = Theme,
             ["remember_esjzone_cookie"] = RememberEsjzoneCookie,
             ["esjzone_cookie"] = RememberEsjzoneCookie ? EsjzoneCookie : string.Empty,
+            ["remember_masiro_cookie"] = RememberMasiroCookie,
+            ["masiro_cookie"] = RememberMasiroCookie ? MasiroCookie : string.Empty,
+            ["masiro_user_agent"] = RememberMasiroCookie ? MasiroUserAgent : string.Empty,
         };
         File.WriteAllText(AppPaths.AppSettingsPath, JsonSerializer.Serialize(payload, JsonOptions));
     }

@@ -1,223 +1,88 @@
-using System.Runtime.InteropServices;
+using KindleEpubFixer.WinUI.Services;
 using KindleEpubFixer.WinUI.Views;
-using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
-using WinRT.Interop;
 
 namespace KindleEpubFixer.WinUI;
 
 public sealed partial class MainWindow : Window
 {
-    private const int MinWindowWidth = 1080;
-    private const int MinWindowHeight = 760;
-    private const int GwlpWndProc = -4;
-    private const int WmGetMinMaxInfo = 0x0024;
-
-    private readonly WndProcDelegate _wndProc;
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _notificationTimer;
-    private nint _oldWndProc;
     private HomePage? _homePage;
+    private ConversionPage? _conversionPage;
     private SettingsPage? _settingsPage;
-    private EsjzonePage? _esjzonePage;
     private AboutPage? _aboutPage;
+
+    internal SettingsStore Settings { get; } = new();
 
     public MainWindow()
     {
+        Settings.LoadAppSettings();
         InitializeComponent();
-        ConfigureTitleBar();
-        TrySetBackdrop();
-        _notificationTimer = DispatcherQueue.CreateTimer();
-        _notificationTimer.Interval = TimeSpan.FromSeconds(3);
-        _notificationTimer.Tick += (_, _) =>
-        {
-            _notificationTimer.Stop();
-            NotificationBar.IsOpen = false;
-        };
-
-        _wndProc = WndProc;
-        InstallMinSizeHook();
-        SetWindowIcon();
-        AppWindow.Resize(new SizeInt32(1180, 760));
-
-        RootNav.SizeChanged += (_, _) => EnforceMinimumWindowSize();
-        RootNav.SelectedItem = HomeItem;
-        ShowPage("Home");
-    }
-
-    public void ShowNotification(string title, string? message = null, InfoBarSeverity severity = InfoBarSeverity.Informational)
-    {
-        NotificationBar.Title = title;
-        NotificationBar.Message = CompactNotificationMessage(message);
-        NotificationBar.Severity = severity;
-        NotificationBar.IsOpen = true;
-
-        _notificationTimer.Stop();
-        _notificationTimer.Start();
-    }
-
-    private static string CompactNotificationMessage(string? message)
-    {
-        if (string.IsNullOrWhiteSpace(message))
-        {
-            return string.Empty;
-        }
-
-        const int maxLength = 42;
-        var trimmed = message.Trim();
-        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength] + "...";
-    }
-
-    private void ConfigureTitleBar()
-    {
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        SystemBackdrop = new MicaBackdrop();
+        ApplyTheme();
 
-        var titleBar = AppWindow.TitleBar;
-        titleBar.BackgroundColor = Microsoft.UI.Colors.Transparent;
-        titleBar.InactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-        titleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
-        titleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-        titleBar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(32, 0, 0, 0);
-        titleBar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(48, 0, 0, 0);
-        titleBar.ButtonForegroundColor = Microsoft.UI.Colors.Black;
-        titleBar.ButtonInactiveForegroundColor = Microsoft.UI.Colors.Gray;
-    }
-
-    private void TrySetBackdrop()
-    {
-        try
-        {
-            SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
-        }
-        catch
-        {
-            SystemBackdrop = null;
-        }
-    }
-
-    private void RootNav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
-    {
-        if (args.SelectedItem is NavigationViewItem { Tag: string tag })
-        {
-            ShowPage(tag);
-        }
-    }
-
-    private void ShowPage(string tag)
-    {
-        ContentHost.Children.Clear();
-        switch (tag)
-        {
-            case "Settings":
-                _settingsPage ??= CreateSettingsPage();
-                ContentHost.Children.Add(_settingsPage);
-                break;
-            case "Esjzone":
-                _esjzonePage ??= CreateEsjzonePage();
-                _esjzonePage.RefreshSettings();
-                ContentHost.Children.Add(_esjzonePage);
-                break;
-            case "About":
-                _aboutPage ??= new AboutPage();
-                ContentHost.Children.Add(_aboutPage);
-                break;
-            default:
-                _homePage ??= CreateHomePage();
-                _homePage.RefreshSettings();
-                ContentHost.Children.Add(_homePage);
-                break;
-        }
-    }
-
-    private HomePage CreateHomePage()
-    {
-        var page = new HomePage();
-        page.StatusChanged += (_, status) => StatusText.Text = status;
-        return page;
-    }
-
-    private SettingsPage CreateSettingsPage()
-    {
-        var page = new SettingsPage();
-        page.SettingsSaved += (_, _) =>
-        {
-            _homePage?.RefreshSettings();
-            _esjzonePage?.RefreshSettings();
-        };
-        return page;
-    }
-
-    private EsjzonePage CreateEsjzonePage()
-    {
-        var page = new EsjzonePage();
-        page.StatusChanged += (_, status) => StatusText.Text = status;
-        return page;
-    }
-
-    private void InstallMinSizeHook()
-    {
-        var hwnd = WindowNative.GetWindowHandle(this);
-        _oldWndProc = SetWindowLongPtr(hwnd, GwlpWndProc, Marshal.GetFunctionPointerForDelegate(_wndProc));
-    }
-
-    private void SetWindowIcon()
-    {
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
         if (File.Exists(iconPath))
         {
             AppWindow.SetIcon(iconPath);
         }
+
+        RootLayout.Loaded += SetInitialWindowSize;
+        RootNav.SelectedItem = HomeItem;
     }
 
-    private void EnforceMinimumWindowSize()
+    private void SetInitialWindowSize(object sender, RoutedEventArgs e)
     {
-        var size = AppWindow.Size;
-        var width = Math.Max(size.Width, MinWindowWidth);
-        var height = Math.Max(size.Height, MinWindowHeight);
-        if (width != size.Width || height != size.Height)
+        RootLayout.Loaded -= SetInitialWindowSize;
+        var scale = RootLayout.XamlRoot.RasterizationScale;
+        var workArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            AppWindow.Resize(new SizeInt32(width, height));
-        }
-    }
-
-    private nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam)
-    {
-        if (msg == WmGetMinMaxInfo)
-        {
-            var minMaxInfo = Marshal.PtrToStructure<MinMaxInfo>(lParam);
-            minMaxInfo.MinTrackSize.X = MinWindowWidth;
-            minMaxInfo.MinTrackSize.Y = MinWindowHeight;
-            Marshal.StructureToPtr(minMaxInfo, lParam, true);
+            presenter.PreferredMinimumWidth = Math.Min((int)Math.Round(560 * scale), workArea.Width);
+            presenter.PreferredMinimumHeight = Math.Min((int)Math.Round(460 * scale), workArea.Height);
         }
 
-        return CallWindowProc(_oldWndProc, hwnd, msg, wParam, lParam);
+        AppWindow.Resize(new SizeInt32(
+            Math.Min((int)Math.Round(1120 * scale), (int)(workArea.Width * 0.9)),
+            Math.Min((int)Math.Round(760 * scale), (int)(workArea.Height * 0.9))));
     }
 
-    private delegate nint WndProcDelegate(nint hwnd, uint msg, nint wParam, nint lParam);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Point
+    internal void ApplyTheme()
     {
-        public int X;
-        public int Y;
+        RootLayout.RequestedTheme = Settings.Theme switch
+        {
+            "light" => ElementTheme.Light,
+            "dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
+        AppWindow.TitleBar.PreferredTheme = RootLayout.RequestedTheme switch
+        {
+            ElementTheme.Light => TitleBarTheme.Light,
+            ElementTheme.Dark => TitleBarTheme.Dark,
+            _ => TitleBarTheme.UseDefaultAppMode,
+        };
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MinMaxInfo
+    private void RootNav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        public Point Reserved;
-        public Point MaxSize;
-        public Point MaxPosition;
-        public Point MinTrackSize;
-        public Point MaxTrackSize;
+        if (args.SelectedItem is not NavigationViewItem { Tag: string tag })
+        {
+            return;
+        }
+
+        ContentHost.Content = tag switch
+        {
+            "Settings" => _settingsPage ??= new SettingsPage(this),
+            "Conversion" => _conversionPage ??= new ConversionPage(this),
+            "About" => _aboutPage ??= new AboutPage(),
+            _ => _homePage ??= new HomePage(this),
+        };
+        _homePage?.RefreshOutputHint();
+        _conversionPage?.RefreshOutputHint();
     }
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint newProc);
-
-    [DllImport("user32.dll")]
-    private static extern nint CallWindowProc(nint previousProc, nint hwnd, uint msg, nint wParam, nint lParam);
 }

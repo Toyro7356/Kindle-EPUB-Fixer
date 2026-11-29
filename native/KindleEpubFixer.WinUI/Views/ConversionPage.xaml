@@ -1,0 +1,75 @@
+<UserControl
+    x:Class="KindleEpubFixer.WinUI.Views.ConversionPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+        <Grid Margin="24,20,24,24">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MaxWidth="840" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Spacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="转制" Style="{StaticResource PageHeadingStyle}" />
+                    <TextBlock Text="将网页小说的章节和插图保存为 EPUB。" Style="{StaticResource SecondaryTextStyle}" />
+                </StackPanel>
+
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="12">
+                        <ComboBox x:Name="SourcePicker" Header="书源" MinWidth="150" SelectionChanged="SourcePicker_SelectionChanged">
+                            <ComboBoxItem Content="ESJZone" />
+                            <ComboBoxItem Content="Masiro" />
+                        </ComboBox>
+                        <TextBox x:Name="UrlBox" Header="书籍详情页地址" PlaceholderText="https://www.esjzone.cc/detail/..."
+                                 TextChanged="UrlBox_TextChanged" />
+                        <TextBox x:Name="MaxChaptersBox" Header="章节范围（可选）" PlaceholderText="例如 1-10，留空转换全部章节" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="OutputDirBox" Header="输出文件夹（可选）" />
+                            <Button x:Name="BrowseButton" Grid.Column="1" Content="浏览…" Click="BrowseOutput_Click" VerticalAlignment="Bottom" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Expander x:Name="AccountSettings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <Expander.Header>
+                        <StackPanel Spacing="3">
+                            <TextBlock x:Name="LoginTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="LoginHint" Style="{StaticResource SecondaryTextStyle}" />
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Spacing="8">
+                        <Button Content="打开网页登录" Click="Login_Click" />
+                        <PasswordBox x:Name="CookieBox" Header="登录 Cookie" PlaceholderText="网页登录后自动填入，也可以手动粘贴" />
+                        <CheckBox x:Name="RememberCookieBox" Content="在此电脑上记住登录 Cookie"
+                                  Checked="RememberCookie_Changed" Unchecked="RememberCookie_Changed" />
+                        <TextBox x:Name="UserAgentBox" Header="浏览器 User-Agent（可选）" Visibility="Collapsed"
+                                 PlaceholderText="网页登录后自动填入，也可以手动粘贴" />
+                    </StackPanel>
+                </Expander>
+                <CheckBox x:Name="AutoPurchaseBox" Content="购买所选范围内的付费章节" Visibility="Collapsed" />
+
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="StartButton" Content="开始转制" Click="StartButton_Click"
+                            IsEnabled="False" Style="{ThemeResource AccentButtonStyle}" />
+                    <Button x:Name="CancelButton" Content="取消转制" Click="Cancel_Click" Visibility="Collapsed" />
+                    <Button x:Name="OpenOutputButton" Content="打开输出文件夹" Click="OpenOutput_Click" Visibility="Collapsed" />
+                </StackPanel>
+                <TextBlock x:Name="StatusText" Style="{StaticResource SecondaryTextStyle}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                <ProgressBar x:Name="Progress" IsIndeterminate="True" Visibility="Collapsed" />
+                <InfoBar x:Name="ResultBar" IsOpen="False" IsClosable="True" />
+                <Expander x:Name="LogPanel" Header="转制日志" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <Button x:Name="CopyLogButton" Content="复制日志" Click="CopyLog_Click" IsEnabled="False" />
+                        <ScrollViewer MaxHeight="260" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                            <TextBlock x:Name="LogText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        </ScrollViewer>
+                    </StackPanel>
+                </Expander>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

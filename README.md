@@ -1,6 +1,7 @@
 # Kindle EPUB Fixer
 
-[![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.15-blue.svg)](https://www.python.org/)
+[![Release](https://img.shields.io/github/v/release/Toyro7356/Kindle-EPUB-Fixer)](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 Kindle EPUB Fixer 是面向 Kindle / Send to Kindle 的 EPUB 兼容性修复与网页小说转制工具。
@@ -26,22 +27,31 @@ Kindle EPUB Fixer repairs EPUB files for Kindle and Send to Kindle, and can also
 - Font handling that keeps valid embedded fonts, removes broken references, and falls back to Kindle fonts or bundled Zhuque Fangsong when needed.
 - 保守的脚注、SVG、CSS transform 和固定版式处理，避免为单本书过度改写。
 - Conservative handling for footnotes, SVG pages, CSS transforms, and fixed-layout content.
-- 原生 WinUI 3 桌面界面，支持批量修复、日志查看、字体设置和 ESJZone 转制。
-- Native WinUI 3 desktop app with batch repair, logs, font settings, and ESJZone conversion.
+- 原生 WinUI 3 桌面界面，支持批量修复、日志查看和字体设置。在「转制」页可切换 ESJZone 和 Masiro。
+- Native WinUI 3 desktop app with batch repair, logs, font settings, and web-novel conversion.
 - ESJZone：网页登录获取 Cookie、自动读取书籍信息和目录、可选章节范围、正文图片资源化、Kindle 友好 EPUB 输出。
-- ESJZone support: web login cookie capture, metadata and TOC parsing, optional chapter ranges, image packaging, and Kindle-friendly EPUB output.
+- ESJZone support: web login cookie capture, metadata and TOC parsing, optional chapter ranges, image packaging, per-chapter scrambled-font embedding, and Kindle-friendly EPUB output.
+- Masiro：登录态 Cookie 与浏览器 User-Agent 获取、章节范围、付费章节安全确认、图片资源化，以及 Kindle 友好 EPUB 输出。
+- Masiro support: authenticated detail-page and chapter extraction, browser Cookie and User-Agent capture for Cloudflare sessions, chapter ranges, image packaging, and accessible-chapter-only conversion.
+- ESJZone 特殊字体章节会自动提取并嵌入站点字体；普通章节不会额外套用特殊字体。
+- ESJZone chapters with site-specific scrambled fonts automatically embed those fonts; ordinary chapters remain untouched.
+- Web-novel fetching uses separate normal and slow chapter queues. Slow or timing-out chapters are retried without blocking the normal queue, and persistently failing chapters are skipped instead of aborting the whole book.
+- Web-novel source adapters are registered through a shared pipeline so future sources can reuse chapter selection, fetching, asset handling, and EPUB generation.
 
 ## 使用 / Usage
 
 ### Windows GUI
 
-下载发布页中的安装包并运行：
+下载 2.2.0 的 Windows x64 安装包并运行。 [下载 KindleEpubFixer-2.2.0-Setup.exe](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v2.2.0/KindleEpubFixer-2.2.0-Setup.exe)
 
-Download the setup package from Releases and run it:
+Download and run the Windows x64 installer for 2.2.0. [Release notes](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v2.2.0)
 
-```text
-KindleEpubFixer-<version>-Setup.exe
-```
+- 在「修复 EPUB」页添加或拖入文件，设置输出位置并开始修复。完成后可在文件详情查看日志并打开输出文件夹。
+- 在「转制」页选择 ESJZone 或 Masiro，填入书籍地址和可选的章节范围。需要登录时可打开独立的网页登录窗口。
+- 在「设置 → 应用主题」选择跟随系统、浅色或深色。
+- On the Repair EPUB page, add or drop files, select the output folder, and start the repair. Open a file's details to read its log or open its output folder.
+- On the Conversion page, select ESJZone or Masiro and enter a book URL and an optional chapter range. Open the sign-in window when the source requires it.
+- Choose System, Light, or Dark in Settings.
 
 本地构建安装包：
 
@@ -66,6 +76,33 @@ dist/KindleEpubFixer-<version>-Setup.exe
 python main.py "input.epub"
 python main.py "input.epub" "output.epub"
 python main.py esjzone "https://www.esjzone.cc/detail/xxxx.html" "output.epub"
+python -m src.backend_cli --novel-source masiro --novel-url "https://masiro.me/admin/novelView?novel_id=1308" --novel-cookie-file "masiro.cookie.txt" --novel-user-agent "<browser user agent>" --output-dir dist
+```
+
+Machine-readable backend commands also expose the shared web-novel source pipeline:
+
+```bash
+python -m src.backend_cli --novel-source esjzone --novel-url "https://www.esjzone.cc/detail/xxxx.html" --output-dir dist
+python -m src.backend_cli --novel-source esjzone --novel-search "keyword" --novel-page 1
+```
+
+Masiro requires a current login Cookie. Cloudflare may also bind the session to the browser User-Agent, so the WinUI login window captures and forwards both values. Automatic purchase is disabled by default. When enabled in WinUI, the app first previews the selected paid-chapter count, total cost, and account balance, then requires confirmation and locks the backend to that exact coin budget. A changed price stops the purchase.
+
+Masiro requests use a conservative site-wide pace. An HTTP 429 response pauses all Masiro workers together, honors `Retry-After` when present, and retries after a bounded cooldown instead of immediately hammering the next chapters.
+
+The CLI also requires an explicit hard budget when automatic purchase is enabled:
+
+```powershell
+python -m src.backend_cli --novel-source masiro --novel-url "https://masiro.me/admin/novelView?novel_id=10" `
+  --novel-cookie-file "masiro.cookie.txt" --novel-user-agent "<browser user agent>" `
+  --chapter-range 115-120 --novel-auto-purchase --novel-max-purchase-cost 6 --output-dir dist
+```
+
+Chapter fetching can be tuned when a source has slow pages:
+
+```powershell
+python -m src.backend_cli --novel-source esjzone --novel-url "https://www.esjzone.cc/detail/xxxx.html" `
+  --chapter-workers 4 --slow-chapter-workers 2 --chapter-timeout 12 --slow-chapter-timeout 60 --chapter-retries 2
 ```
 
 未指定输出路径时，结果会写入输入文件旁边的 `转换后` 文件夹。
@@ -74,15 +111,19 @@ When no output path is provided, the result is written to a `转换后` folder n
 
 ## 开发 / Development
 
+Windows 安装包使用 Python 3.15.2 和 `global.json` 指定的 .NET SDK 构建。
+
+The Windows installer build uses Python 3.15.2 and the .NET SDK specified in `global.json`.
+
 ```bash
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
 .\.venv\Scripts\python -m compileall -q src main.py main_backend.py build_backend.py
 ```
 
-WinUI 构建需要 .NET SDK。没有全局 SDK 时可以安装到仓库本地：
+WinUI 构建需要 .NET 11 SDK。没有全局 SDK 时可安装到仓库本地。
 
-WinUI builds require the .NET SDK. To install it locally:
+WinUI builds require the .NET 11 SDK. Install it locally with the following command.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\install_dotnet_sdk.ps1
@@ -102,10 +143,14 @@ Beta 版本从 `beta` 分支打签名 tag，正式版从 `main` 分支打签名 
 
 Beta releases are tagged from `beta`; stable releases are tagged from `main`. GitHub Actions builds the installer and publishes the matching release.
 
-```bash
-git tag -s v2.0.0-beta.1 -m "release: v2.0.0-beta.1"
-git push origin beta v2.0.0-beta.1
+Prerelease notes are cumulative from the latest stable release. For example, `v2.1.0-beta2` includes both `2.1.0-beta2` and `2.1.0-beta1` changelog entries.
 
-git tag -s v2.0.0 -m "release: v2.0.0"
-git push origin main v2.0.0
+预发布说明会从最近一个正式版之后累计。例如 `v2.1.0-beta2` 会包含 `2.1.0-beta2` 和 `2.1.0-beta1` 两段更新日志。
+
+```bash
+git tag -s v2.2.0-beta1 -m "release: v2.2.0-beta1"
+git push origin beta v2.2.0-beta1
+
+git tag -s v2.2.0 -m "release: v2.2.0"
+git push origin main v2.2.0
 ```
