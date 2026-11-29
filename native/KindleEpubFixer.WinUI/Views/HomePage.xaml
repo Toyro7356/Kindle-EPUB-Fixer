@@ -2,10 +2,8 @@
     x:Class="KindleEpubFixer.WinUI.Views.HomePage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:models="using:KindleEpubFixer.WinUI.Models"
-    xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives">
-
-    <Grid RowSpacing="14" Background="Transparent" SizeChanged="Root_SizeChanged">
+    xmlns:models="using:KindleEpubFixer.WinUI.Models">
+    <Grid Margin="24,20,24,20" RowSpacing="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -13,218 +11,63 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <StackPanel Spacing="4">
+            <TextBlock Text="修复 EPUB" Style="{StaticResource PageHeadingStyle}" />
+            <TextBlock Text="修复电子书与 Kindle 和 Send to Kindle 的兼容性问题。" Style="{StaticResource SecondaryTextStyle}" />
+        </StackPanel>
 
-            <Button
-                Height="40"
-                MinWidth="132"
-                Padding="18,0"
-                Click="AddFiles_Click"
-                Style="{ThemeResource AccentButtonStyle}">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <FontIcon FontSize="15" Glyph="&#xE8A5;" />
-                    <TextBlock VerticalAlignment="Center" Text="添加 EPUB" />
-                </StackPanel>
-            </Button>
+        <StackPanel x:Name="QueueCommands" Grid.Row="1" Spacing="6">
+            <TextBlock x:Name="QueueTitle" Text="文件队列" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="AddButton" Click="AddFiles_Click" AutomationProperties.Name="添加 EPUB 文件">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <SymbolIcon Symbol="Add" />
+                        <TextBlock Text="添加文件" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="SelectAllButton" Content="全选" Click="SelectAll_Click" IsEnabled="False" />
+                <Button x:Name="RemoveButton" Content="移除所选" Click="RemoveSelected_Click" IsEnabled="False" />
+                <Button x:Name="ClearButton" Content="清空队列" Click="ClearList_Click" IsEnabled="False" />
+            </StackPanel>
+        </StackPanel>
 
-            <Button
-                x:Name="StartButton"
-                Grid.Column="1"
-                Height="40"
-                MinWidth="132"
-                Padding="18,0"
-                Click="StartButton_Click"
-                Style="{ThemeResource AccentButtonStyle}">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <FontIcon FontSize="15" Glyph="&#xE768;" />
-                    <TextBlock VerticalAlignment="Center" Text="开始处理" />
-                </StackPanel>
-            </Button>
-
-            <CommandBar
-                Grid.Column="3"
-                Padding="0"
-                HorizontalAlignment="Right"
-                Background="Transparent"
-                DefaultLabelPosition="Right"
-                IsOpen="False">
-                <AppBarButton Click="SelectAll_Click" Icon="SelectAll" IsCompact="True" Label="全选" />
-                <AppBarButton Click="RemoveSelected_Click" Icon="Delete" IsCompact="True" Label="删除" />
-                <AppBarButton Click="ClearList_Click" Icon="Clear" IsCompact="True" Label="清空" />
-                <AppBarButton Click="OpenOutput_Click" Icon="OpenFile" IsCompact="True" Label="输出目录" />
-            </CommandBar>
-        </Grid>
-
-        <Grid Grid.Row="1" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <TextBlock
-                VerticalAlignment="Center"
-                FontSize="20"
-                FontWeight="SemiBold"
-                Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}" />
-            <TextBlock
-                Grid.Column="1"
-                VerticalAlignment="Bottom"
-                Foreground="{StaticResource MutedTextBrush}"
-                Text="{x:Bind ViewModel.SelectedSummaryText, Mode=OneWay}" />
-        </Grid>
-
-        <Border
-            x:Name="TaskTableBorder"
-            Grid.Row="2"
-            Background="{StaticResource CardBackgroundBrush}"
-            BorderBrush="{StaticResource SubtleBorderBrush}"
-            BorderThickness="1"
-            CornerRadius="8"
-            Loaded="TaskTable_SizeChanged"
-            SizeChanged="TaskTable_SizeChanged">
+        <Border x:Name="QueueCard" Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0"
+                AllowDrop="True" DragOver="Queue_DragOver" Drop="Queue_Drop">
             <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="40" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+                <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,8" Spacing="8">
+                    <FontIcon Glyph="&#xE8A5;" FontSize="30" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="还没有 EPUB 文件" Style="{ThemeResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="拖入文件，或点击「添加文件」。" Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" />
+                </StackPanel>
 
-                <Grid
-                    x:Name="HeaderGrid"
-                    Padding="12,0"
-                    Background="{StaticResource TableHeaderBrush}"
-                    ColumnSpacing="0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="44" />
-                        <ColumnDefinition Width="180" />
-                        <ColumnDefinition Width="12" />
-                        <ColumnDefinition Width="220" />
-                        <ColumnDefinition Width="12" />
-                        <ColumnDefinition Width="112" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="56" />
-                    </Grid.ColumnDefinitions>
-
-                    <CheckBox
-                        x:Name="HeaderCheckBox"
-                        Width="32"
-                        Height="32"
-                        HorizontalAlignment="Left"
-                        VerticalAlignment="Center"
-                        Checked="HeaderCheckBox_Changed"
-                        Indeterminate="HeaderCheckBox_Changed"
-                        Unchecked="HeaderCheckBox_Changed" />
-                    <TextBlock Grid.Column="1" Margin="12,0" VerticalAlignment="Center" FontWeight="SemiBold" Text="书名" />
-                    <primitives:Thumb
-                        Grid.Column="2"
-                        Style="{StaticResource ColumnResizeThumbStyle}"
-                        Tag="name-source"
-                        PointerEntered="ColumnThumb_PointerEntered"
-                        PointerExited="ColumnThumb_PointerExited"
-                        DragStarted="ColumnThumb_DragStarted"
-                        DragCompleted="ColumnThumb_DragCompleted"
-                        DragDelta="ColumnThumb_DragDelta" />
-                    <TextBlock Grid.Column="3" Margin="12,0" VerticalAlignment="Center" FontWeight="SemiBold" Text="来源" />
-                    <primitives:Thumb
-                        Grid.Column="4"
-                        Style="{StaticResource ColumnResizeThumbStyle}"
-                        Tag="source-status"
-                        PointerEntered="ColumnThumb_PointerEntered"
-                        PointerExited="ColumnThumb_PointerExited"
-                        DragStarted="ColumnThumb_DragStarted"
-                        DragCompleted="ColumnThumb_DragCompleted"
-                        DragDelta="ColumnThumb_DragDelta" />
-                    <TextBlock Grid.Column="5" Margin="12,0" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Text="状态" />
-                    <TextBlock Grid.Column="7" Margin="12,0" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Text="操作" />
-                </Grid>
-
-                <ListView
-                    x:Name="TaskList"
-                    Grid.Row="1"
-                    Padding="0"
-                    HorizontalContentAlignment="Stretch"
-                    IsItemClickEnabled="False"
-                    ItemsSource="{x:Bind Tasks}"
-                    SelectionMode="None"
-                    ContainerContentChanging="TaskList_ContainerContentChanging">
+                <ListView x:Name="TaskList" ItemsSource="{x:Bind ViewModel.Tasks}" SelectionMode="Multiple"
+                          SelectionChanged="TaskList_SelectionChanged" ContextRequested="TaskList_ContextRequested"
+                          Visibility="Collapsed" Padding="8,4"
+                          AutomationProperties.Name="EPUB 文件队列">
+                    <ListView.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="Delete" ScopeOwner="{Binding ElementName=TaskList}" Invoked="RemoveSelected_Invoked" />
+                        <KeyboardAccelerator Key="A" Modifiers="Control" ScopeOwner="{Binding ElementName=TaskList}" Invoked="SelectAll_Invoked" />
+                    </ListView.KeyboardAccelerators>
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="models:EpubTask">
-                            <Grid
-                                MinHeight="50"
-                                Padding="12,0"
-                                ColumnSpacing="0"
-                                Loaded="TaskRow_Loaded"
-                                Unloaded="TaskRow_Unloaded">
+                            <Grid MinHeight="60" ColumnSpacing="12" Padding="4,6">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="44" />
-                                    <ColumnDefinition Width="180" />
-                                    <ColumnDefinition Width="12" />
-                                    <ColumnDefinition Width="220" />
-                                    <ColumnDefinition Width="12" />
-                                    <ColumnDefinition Width="112" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="56" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-
-                                <CheckBox
-                                    Width="32"
-                                    Height="32"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Checked="TaskCheckBox_Changed"
-                                    IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
-                                    Unchecked="TaskCheckBox_Changed" />
-
-                                <TextBlock
-                                    Grid.Column="1"
-                                    Margin="12,0"
-                                    VerticalAlignment="Center"
-                                    FontWeight="SemiBold"
-                                    Text="{x:Bind Name}"
-                                    TextTrimming="CharacterEllipsis" />
-                                <TextBlock
-                                    Grid.Column="3"
-                                    Margin="12,0"
-                                    VerticalAlignment="Center"
-                                    Foreground="{StaticResource MutedTextBrush}"
-                                    Text="{x:Bind Folder}"
-                                    TextTrimming="CharacterEllipsis" />
-
-                                <StackPanel Grid.Column="5" Margin="12,0" VerticalAlignment="Center" Spacing="4">
-                                    <TextBlock
-                                        HorizontalAlignment="Center"
-                                        FontWeight="SemiBold"
-                                        Text="{x:Bind StatusWithProgress, Mode=OneWay}"
-                                        TextTrimming="CharacterEllipsis" />
-                                    <ProgressBar
-                                        Height="3"
-                                        Maximum="100"
-                                        Value="{x:Bind Progress, Mode=OneWay}" />
+                                <FontIcon Glyph="&#xE8A5;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind FilePath}">
+                                    <TextBlock Text="{x:Bind Name}" Style="{ThemeResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{x:Bind Status, Mode=OneWay}" Style="{StaticResource SecondaryTextStyle}" />
                                 </StackPanel>
-
-                                <Button
-                                    Grid.Column="7"
-                                    Width="34"
-                                    MinWidth="34"
-                                    Height="30"
-                                    Padding="0"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    BorderBrush="{StaticResource SubtleBorderBrush}"
-                                    Click="ShowLog_Click"
-                                    CornerRadius="6"
-                                    Tag="{x:Bind Id}">
-                                    <FontIcon FontSize="13" Glyph="&#xE946;" />
-                                    <ToolTipService.ToolTip>
-                                        <ToolTip Content="查看日志" />
-                                    </ToolTipService.ToolTip>
-                                </Button>
+                                <HyperlinkButton Grid.Column="2" Content="详情" Click="Details_Click" Tag="{x:Bind}" VerticalAlignment="Center"
+                                                 AutomationProperties.Name="{x:Bind DetailsLabel}" />
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>
@@ -232,9 +75,67 @@
             </Grid>
         </Border>
 
+        <Border x:Name="DetailsCard" Grid.Row="2" Style="{StaticResource CardStyle}" Visibility="Collapsed">
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Button x:Name="BackToQueueButton" Content="返回队列" Click="CloseDetails_Click" />
+                <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="8">
+                        <TextBlock x:Name="DetailName" Style="{StaticResource SectionHeadingStyle}" IsTextSelectionEnabled="True" />
+                        <TextBlock x:Name="DetailStatus" Style="{StaticResource SecondaryTextStyle}" AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock Text="原文件" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="DetailInput" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        <StackPanel x:Name="DetailOutputPanel" Spacing="4" Visibility="Collapsed">
+                            <TextBlock Text="输出文件" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="DetailOutput" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                            <Button Content="打开输出文件夹" Click="OpenDetailOutput_Click" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="修复日志" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            <Button x:Name="CopyDetailLogButton" Content="复制日志" Click="CopyDetailLog_Click" IsEnabled="False" />
+                        </StackPanel>
+                        <TextBlock x:Name="DetailLog" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
         <StackPanel Grid.Row="3" Spacing="8">
-            <ProgressBar x:Name="OverallProgress" Maximum="100" />
-            <TextBlock x:Name="OutputHintText" Foreground="{StaticResource MutedTextBrush}" />
+            <InfoBar x:Name="ResultBar" IsOpen="False" IsClosable="True" />
+            <StackPanel x:Name="OutputControls" Spacing="4">
+                <TextBlock Text="输出位置" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="OutputDirectoryBox" PlaceholderText="原书目录下的「转换后」文件夹"
+                             AutomationProperties.Name="输出文件夹" TextChanged="OutputDirectoryBox_TextChanged" />
+                    <Button x:Name="BrowseOutputButton" Grid.Column="1" Content="浏览…" Click="BrowseOutput_Click" />
+                    <Button x:Name="SaveOutputButton" Grid.Column="2" Content="保存" Click="SaveOutput_Click" IsEnabled="False" />
+                    <Button x:Name="ResetOutputButton" Grid.Column="3" Content="恢复默认" Click="ResetOutput_Click" />
+                </Grid>
+            </StackPanel>
+            <Grid x:Name="BatchControls" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="4" VerticalAlignment="Center">
+                    <TextBlock x:Name="BatchStatus" Style="{StaticResource SecondaryTextStyle}" Visibility="Collapsed"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <ProgressBar x:Name="OverallProgress" Visibility="Collapsed" />
+                </StackPanel>
+                <Button x:Name="StartButton" Grid.Column="1" Content="开始修复" Click="StartButton_Click"
+                        MinWidth="96" VerticalAlignment="Center" IsEnabled="False" Style="{ThemeResource AccentButtonStyle}" />
+                <Button x:Name="CancelButton" Grid.Column="1" Content="取消修复" Click="Cancel_Click"
+                        MinWidth="96" VerticalAlignment="Center" Visibility="Collapsed" />
+            </Grid>
         </StackPanel>
     </Grid>
 </UserControl>

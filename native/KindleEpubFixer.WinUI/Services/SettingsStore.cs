@@ -8,6 +8,7 @@ public sealed class SettingsStore
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public string DefaultOutputDirectory { get; set; } = string.Empty;
+    public string Theme { get; set; } = "system";
     public bool RememberEsjzoneCookie { get; set; }
     public string EsjzoneCookie { get; set; } = string.Empty;
     public bool RememberMasiroCookie { get; set; }
@@ -43,6 +44,7 @@ public sealed class SettingsStore
     public void LoadAppSettings()
     {
         DefaultOutputDirectory = string.Empty;
+        Theme = "system";
         RememberEsjzoneCookie = false;
         EsjzoneCookie = string.Empty;
         RememberMasiroCookie = false;
@@ -59,6 +61,15 @@ public sealed class SettingsStore
             if (doc.RootElement.TryGetProperty("default_output_dir", out var output))
             {
                 DefaultOutputDirectory = output.GetString() ?? string.Empty;
+            }
+            if (doc.RootElement.TryGetProperty("theme", out var theme) && theme.ValueKind == JsonValueKind.String)
+            {
+                Theme = theme.GetString() switch
+                {
+                    "light" => "light",
+                    "dark" => "dark",
+                    _ => "system",
+                };
             }
             if (doc.RootElement.TryGetProperty("remember_esjzone_cookie", out var remember))
             {
@@ -84,6 +95,7 @@ public sealed class SettingsStore
         catch (JsonException)
         {
             DefaultOutputDirectory = string.Empty;
+            Theme = "system";
             RememberEsjzoneCookie = false;
             EsjzoneCookie = string.Empty;
             RememberMasiroCookie = false;
@@ -97,6 +109,7 @@ public sealed class SettingsStore
         var payload = new Dictionary<string, object?>
         {
             ["default_output_dir"] = DefaultOutputDirectory,
+            ["theme"] = Theme,
             ["remember_esjzone_cookie"] = RememberEsjzoneCookie,
             ["esjzone_cookie"] = RememberEsjzoneCookie ? EsjzoneCookie : string.Empty,
             ["remember_masiro_cookie"] = RememberMasiroCookie,

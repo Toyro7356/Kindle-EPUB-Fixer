@@ -6,6 +6,9 @@ All notable changes are documented here.
 
 ## [Unreleased]
 
+- 修复窗口缩放时页面向右漂移的问题。重做文件详情和日志，支持右键菜单、直接移出队列以及在修复页编辑输出位置。
+- 将 ESJZone 和 Masiro 合并到「转制」页，切换书源时保留各自的表单和登录信息。
+
 ## [2.2.0-beta1] - 2026-07-29
 
 ### Added / 新增

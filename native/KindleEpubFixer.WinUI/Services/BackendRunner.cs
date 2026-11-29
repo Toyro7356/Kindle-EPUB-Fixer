@@ -140,20 +140,25 @@ public sealed class BackendRunner
     {
         using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
+        cancellationToken.ThrowIfCancellationRequested();
         process.Start();
-        var outputPath = string.Empty;
-        var errorBuilder = new StringBuilder();
-        var errorTask = Task.Run(async () =>
+        using var cancellation = cancellationToken.Register(() =>
         {
-            string? errorLine;
-            while ((errorLine = await process.StandardError.ReadLineAsync(cancellationToken)) is not null)
+            try
             {
-                if (errorLine.Length > 0)
+                if (!process.HasExited)
                 {
-                    errorBuilder.AppendLine(errorLine);
+                    process.Kill(entireProcessTree: true);
                 }
             }
-        }, CancellationToken.None);
+            catch (InvalidOperationException)
+            {
+                // The backend exited before it could be cancelled.
+            }
+        });
+        var stderr = process.StandardError.ReadToEndAsync();
+        var outputPath = string.Empty;
+        string? backendError = null;
 
         string? line;
         while ((line = await process.StandardOutput.ReadLineAsync(cancellationToken)) is not null)
@@ -197,7 +202,8 @@ public sealed class BackendRunner
                         onPurchasePlan?.Invoke(new MasiroPurchasePlan(chapterCount, totalCost, accountBalance));
                         break;
                     case "error":
-                        throw new InvalidOperationException(root.GetProperty("message").GetString());
+                        backendError = root.GetProperty("message").GetString();
+                        break;
                 }
             }
             catch (JsonException)
@@ -207,13 +213,20 @@ public sealed class BackendRunner
         }
 
         await process.WaitForExitAsync(cancellationToken);
-        await errorTask;
-        var error = errorBuilder.ToString().Trim();
+        var error = (await stderr).Trim();
+        if (!string.IsNullOrEmpty(backendError))
+        {
+            throw new InvalidOperationException(backendError);
+        }
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? $"Backend exited with code {process.ExitCode}" : error);
         }
 
+        if (onPurchasePlan is null && string.IsNullOrWhiteSpace(outputPath))
+        {
+            throw new InvalidOperationException("后端未返回输出文件。");
+        }
         return outputPath;
     }
 

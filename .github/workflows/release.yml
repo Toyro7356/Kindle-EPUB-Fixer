@@ -20,7 +20,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Resolve release tag
         shell: pwsh
@@ -41,14 +41,14 @@ jobs:
           git checkout $env:RELEASE_TAG
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.15.2"
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6.1.0
         with:
-          dotnet-version: "10.0.x"
+          global-json-file: global.json
 
       - name: Install Python dependencies
         shell: pwsh
@@ -100,7 +100,7 @@ jobs:
           $lines[$start..$end] | Set-Content -LiteralPath build\release-notes.md -Encoding utf8
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: KindleEpubFixer-Windows-${{ github.run_id }}
           path: |

@@ -1,6 +1,6 @@
 # Kindle EPUB Fixer
 
-[![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.15-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 Kindle EPUB Fixer 是面向 Kindle / Send to Kindle 的 EPUB 兼容性修复与网页小说转制工具。
@@ -26,7 +26,7 @@ Kindle EPUB Fixer repairs EPUB files for Kindle and Send to Kindle, and can also
 - Font handling that keeps valid embedded fonts, removes broken references, and falls back to Kindle fonts or bundled Zhuque Fangsong when needed.
 - 保守的脚注、SVG、CSS transform 和固定版式处理，避免为单本书过度改写。
 - Conservative handling for footnotes, SVG pages, CSS transforms, and fixed-layout content.
-- 原生 WinUI 3 桌面界面，支持批量修复、日志查看、字体设置和 ESJZone 转制。
+- 原生 WinUI 3 桌面界面，支持批量修复、日志查看和字体设置。在「转制」页可切换 ESJZone 和 Masiro。
 - Native WinUI 3 desktop app with batch repair, logs, font settings, and web-novel conversion.
 - ESJZone：网页登录获取 Cookie、自动读取书籍信息和目录、可选章节范围、正文图片资源化、Kindle 友好 EPUB 输出。
 - ESJZone support: web login cookie capture, metadata and TOC parsing, optional chapter ranges, image packaging, per-chapter scrambled-font embedding, and Kindle-friendly EPUB output.
@@ -106,6 +106,10 @@ python -m src.backend_cli --novel-source esjzone --novel-url "https://www.esjzon
 When no output path is provided, the result is written to a `转换后` folder next to the input file.
 
 ## 开发 / Development
+
+Windows 安装包使用 Python 3.15.2 和 `global.json` 指定的 .NET SDK 构建。
+
+The Windows installer build uses Python 3.15.2 and the .NET SDK specified in `global.json`.
 
 ```bash
 python -m venv .venv

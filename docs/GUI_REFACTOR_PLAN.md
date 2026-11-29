@@ -37,10 +37,10 @@ The desktop app is a native WinUI 3 frontend over a Python EPUB backend.
 
 ## Current Pages / 当前页面
 
-- Home: batch EPUB repair.
-- 主页：批量 EPUB 修复。
-- ESJZone: web login, Cookie handling, chapter range selection, and EPUB generation.
-- ESJZone：网页登录、Cookie、章节范围和 EPUB 生成。
+- Repair EPUB uses a queue with direct selection actions, file details, and editable output location.
+- 「修复 EPUB」提供文件队列、选中项操作、文件详情和输出位置编辑。
+- Conversion supports ESJZone and Masiro, with separate sign-in details and chapter ranges.
+- 「转制」支持切换 ESJZone 和 Masiro，并分别保留登录信息和章节范围。
 - Settings: output directory and font library settings.
 - 设置：输出目录和字体库。
 - About: version and project information.

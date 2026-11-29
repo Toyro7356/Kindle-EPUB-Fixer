@@ -7,52 +7,31 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
-            <SolidColorBrush x:Key="CardBackgroundBrush" Color="#B8FFFFFF" />
-            <SolidColorBrush x:Key="SubtleBorderBrush" Color="#BFD0D7DE" />
-            <SolidColorBrush x:Key="MutedTextBrush" Color="#5F6872" />
-            <SolidColorBrush x:Key="TableHeaderBrush" Color="#44FFFFFF" />
-            <SolidColorBrush x:Key="AppBackdropTintBrush" Color="#D8F3F5F1" />
-            <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#D8F3F5F1" />
-            <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#D8F3F5F1" />
-            <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="#D8F3F5F1" />
-            <SolidColorBrush x:Key="ColumnDividerBrush" Color="#667B8490" />
-            <SolidColorBrush x:Key="ColumnDividerHoverBrush" Color="#8A5F6872" />
-            <Style x:Key="ColumnResizeThumbStyle" TargetType="Thumb">
-                <Setter Property="Width" Value="12" />
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Thumb">
-                            <Grid Background="Transparent">
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="Line.Fill" Value="{StaticResource ColumnDividerHoverBrush}" />
-                                                <Setter Target="Line.Opacity" Value="0.75" />
-                                                <Setter Target="Line.Width" Value="2" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <VisualState.Setters>
-                                                <Setter Target="Line.Fill" Value="{StaticResource ColumnDividerHoverBrush}" />
-                                                <Setter Target="Line.Opacity" Value="0.95" />
-                                                <Setter Target="Line.Width" Value="2" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-                                <Rectangle
-                                    x:Name="Line"
-                                    Width="1"
-                                    HorizontalAlignment="Center"
-                                    Fill="{StaticResource ColumnDividerBrush}"
-                                    Opacity="0.24" />
-                            </Grid>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
+
+            <!-- Keep the native severity icons on the current page surface when switching themes. -->
+            <SolidColorBrush x:Key="InfoBarInformationalSeverityBackgroundBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="InfoBarSuccessSeverityBackgroundBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="InfoBarWarningSeverityBackgroundBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="InfoBarErrorSeverityBackgroundBrush" Color="Transparent" />
+
+            <Style x:Key="PageHeadingStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
+                <Setter Property="AutomationProperties.HeadingLevel" Value="Level1" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="SectionHeadingStyle" TargetType="TextBlock" BasedOn="{StaticResource SubtitleTextBlockStyle}">
+                <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="SecondaryTextStyle" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="CardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="16" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>
