@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +14,10 @@ from . import __version__
 from .core import process_epub
 from .esjzone import EsjzoneBuildOptions, build_esjzone_epub, search_esjzone
 from .masiro import MasiroBuildOptions, build_masiro_epub, preview_masiro_purchase
-from .novel_build import NovelBuildOptions, build_novel_epub
+from .novel_build import NovelBuildOptions, build_novel_epubs
+from .novel_source import NovelReadOptions
 from .source_registry import create_novel_source
+from .sources.lightnovel import LightNovelSource
 
 
 def _emit(event: str, **payload: Any) -> None:
@@ -49,8 +52,15 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--output", help="Output EPUB path or output directory")
     parser.add_argument("--output-dir", help="Output directory")
     parser.add_argument("--version", action="store_true", help="Print backend version event")
-    parser.add_argument("--novel-source", help="Website novel source id, for example esjzone or masiro")
+    parser.add_argument("--novel-source", help="Website novel source id: esjzone, masiro or lightnovel")
     parser.add_argument("--novel-url", help="Book detail URL to fetch and convert with --novel-source")
+    parser.add_argument("--novel-list-volumes", action="store_true", help="List the volumes in a LightNovel.fun book")
+    parser.add_argument("--lightnovel-check-session", action="store_true", help="Check whether LightNovel.fun accepts the supplied Cookie")
+    parser.add_argument("--lightnovel-preview", action="store_true", help="Quote the selected LightNovel.fun chapters")
+    parser.add_argument("--lightnovel-resource", action="append", default=[], help="Selected EPUB resource post ID")
+    parser.add_argument("--lightnovel-unlock-resources", action="store_true", help="Unlock quoted EPUB resource posts")
+    parser.add_argument("--novel-volume", action="append", default=[], help="LightNovel.fun volume ID to include (repeatable)")
+    parser.add_argument("--novel-split-volumes", action="store_true", help="Export one EPUB per selected volume")
     parser.add_argument("--novel-search", help="Search a website novel source by keyword")
     parser.add_argument("--novel-page", type=int, default=1, help="Website novel source search page")
     parser.add_argument("--novel-cookie", help="Raw Cookie header value for the website novel source")
@@ -88,6 +98,19 @@ def main() -> None:
         _emit("version", version=__version__)
         return
 
+    if args.lightnovel_check_session:
+        try:
+            source = create_novel_source(
+                "lightnovel",
+                cookie=args.novel_cookie or _read_optional_text(args.novel_cookie_file),
+                user_agent=args.novel_user_agent or "",
+            )
+            _emit("session", logged_in=source.client.verify_session())
+            return
+        except Exception as exc:
+            _emit("error", message=str(exc))
+            sys.exit(1)
+
     if args.novel_search:
         try:
             if not args.novel_source:
@@ -111,15 +134,15 @@ def main() -> None:
             _emit("error", message=str(exc))
             sys.exit(1)
 
-    if args.novel_url:
+    if args.novel_url or args.novel_list_volumes or args.novel_volume or args.novel_split_volumes:
         try:
             if not args.novel_source:
                 raise ValueError("Missing required argument: --novel-source")
+            if not args.novel_url:
+                raise ValueError("Missing required argument: --novel-url")
             range_start, range_end = _parse_chapter_range(args.chapter_range)
             chapter_start = args.chapter_start or range_start
             chapter_end = args.chapter_end or range_end
-            _emit("progress", status="Reading novel source", progress=5)
-
             def log(message: str) -> None:
                 _emit("log", message=message)
 
@@ -131,7 +154,30 @@ def main() -> None:
                 max_purchase_cost=args.novel_max_purchase_cost,
                 log=log,
             )
-            output_path = build_novel_epub(
+            if (args.novel_list_volumes or args.novel_volume or args.novel_split_volumes or args.lightnovel_preview
+                or args.lightnovel_resource or args.lightnovel_unlock_resources) and not isinstance(source, LightNovelSource):
+                raise ValueError("当前书源不支持按卷选择。")
+            if args.lightnovel_preview:
+                plan = source.preview_purchase(
+                    args.novel_url, NovelReadOptions(
+                        max_chapters=args.max_chapters, chapter_start=chapter_start, chapter_end=chapter_end,
+                        volume_ids=tuple(args.novel_volume),
+                    ), split=args.novel_split_volumes, resource_ids=tuple(args.lightnovel_resource),
+                )
+                _emit("purchase_plan", **asdict(plan))
+                return
+            if args.novel_list_volumes or args.lightnovel_unlock_resources:
+                if args.lightnovel_unlock_resources:
+                    volumes, resource_posts = source.unlock_resources(args.novel_url, tuple(args.lightnovel_resource))
+                else:
+                    volumes, resource_posts = source.inspect_catalog(args.novel_url)
+                _emit("volumes", volumes=[{"id": volume.id, "title": volume.title, "chapter_count": volume.chapter_count}
+                                          for volume in volumes],
+                      resource_posts=None if resource_posts is None else [asdict(post) for post in resource_posts])
+                return
+
+            _emit("progress", status="Reading novel source", progress=5)
+            outputs = build_novel_epubs(
                 source,
                 NovelBuildOptions(
                     book_url=args.novel_url,
@@ -146,11 +192,13 @@ def main() -> None:
                     chapter_timeout_seconds=args.chapter_timeout,
                     slow_chapter_timeout_seconds=args.slow_chapter_timeout,
                     chapter_retries=args.chapter_retries,
+                    volume_ids=tuple(args.novel_volume),
+                    split_volumes=args.novel_split_volumes,
                 ),
                 log=log,
             )
-            _emit("progress", status="Done", progress=100, output=output_path)
-            _emit("done", output=output_path)
+            _emit("progress", status="Done", progress=100, output=outputs[0])
+            _emit("done", output=outputs[0], outputs=outputs)
             return
         except Exception as exc:
             _emit("error", message=str(exc))

@@ -27,12 +27,14 @@ Kindle EPUB Fixer repairs EPUB files for Kindle and Send to Kindle, and can also
 - Font handling that keeps valid embedded fonts, removes broken references, and falls back to Kindle fonts or bundled Zhuque Fangsong when needed.
 - 保守的脚注、SVG、CSS transform 和固定版式处理，避免为单本书过度改写。
 - Conservative handling for footnotes, SVG pages, CSS transforms, and fixed-layout content.
-- 原生 WinUI 3 桌面界面，支持批量修复、日志查看和字体设置。在「转制」页可切换 ESJZone 和 Masiro。
+- 原生 WinUI 3 桌面界面，支持批量修复、日志查看和字体设置。在「转制」页可切换 ESJZone、Masiro 和轻之国度。
 - Native WinUI 3 desktop app with batch repair, logs, font settings, and web-novel conversion.
 - ESJZone：网页登录获取 Cookie、自动读取书籍信息和目录、可选章节范围、正文图片资源化、Kindle 友好 EPUB 输出。
 - ESJZone support: web login cookie capture, metadata and TOC parsing, optional chapter ranges, image packaging, per-chapter scrambled-font embedding, and Kindle-friendly EPUB output.
 - Masiro：登录态 Cookie 与浏览器 User-Agent 获取、章节范围、付费章节安全确认、图片资源化，以及 Kindle 友好 EPUB 输出。
 - Masiro support: authenticated detail-page and chapter extraction, browser Cookie and User-Agent capture for Cloudflare sessions, chapter ranges, image packaging, and accessible-chapter-only conversion.
+- 轻之国度：网页登录及会话校验、分卷选择、合并或独立 EPUB、封面与元数据、轻币解锁和 EPUB 资源下载入口。
+- LightNovel.fun support: verified browser sessions, volume selection, merged or separate EPUBs, cover and metadata extraction, confirmed coin unlocks, and EPUB resource download links.
 - ESJZone 特殊字体章节会自动提取并嵌入站点字体；普通章节不会额外套用特殊字体。
 - ESJZone chapters with site-specific scrambled fonts automatically embed those fonts; ordinary chapters remain untouched.
 - Web-novel fetching uses separate normal and slow chapter queues. Slow or timing-out chapters are retried without blocking the normal queue, and persistently failing chapters are skipped instead of aborting the whole book.
@@ -42,15 +44,17 @@ Kindle EPUB Fixer repairs EPUB files for Kindle and Send to Kindle, and can also
 
 ### Windows GUI
 
-下载 2.2.0 的 Windows x64 安装包并运行。 [下载 KindleEpubFixer-2.2.0-Setup.exe](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v2.2.0/KindleEpubFixer-2.2.0-Setup.exe)
+下载 2.3.0-beta1 的 Windows x64 预发布安装包并运行。 [下载 KindleEpubFixer-2.3.0-beta1-Setup.exe](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v2.3.0-beta1/KindleEpubFixer-2.3.0-beta1-Setup.exe)
 
-Download and run the Windows x64 installer for 2.2.0. [Release notes](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v2.2.0)
+Download and run the Windows x64 prerelease installer for 2.3.0-beta1. [Release notes](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v2.3.0-beta1)
 
 - 在「修复 EPUB」页添加或拖入文件，设置输出位置并开始修复。完成后可在文件详情查看日志并打开输出文件夹。
-- 在「转制」页选择 ESJZone 或 Masiro，填入书籍地址和可选的章节范围。需要登录时可打开独立的网页登录窗口。
+- 在「转制」页选择书源，填入书籍地址和可选的章节范围。需要登录时可打开独立的网页登录窗口。
+- 轻之国度网页登录后会验证 Cookie。在线小说可勾选整卷，合并或按卷生成 EPUB。付费章节与 EPUB 资源支持先查询轻币费用，再确认批量解锁。EPUB 资源帖会显示可用的下载链接，下载后可在「修复」页导入。
 - 在「设置 → 应用主题」选择跟随系统、浅色或深色。
 - On the Repair EPUB page, add or drop files, select the output folder, and start the repair. Open a file's details to read its log or open its output folder.
-- On the Conversion page, select ESJZone or Masiro and enter a book URL and an optional chapter range. Open the sign-in window when the source requires it.
+- On the Conversion page, select a source and enter a book URL and an optional chapter range. LightNovel.fun also supports choosing volumes and exporting them together or separately.
+- For LightNovel.fun, sign in to access restricted content. Choose volumes and confirm any quoted coin cost. EPUB resource posts show the original posts and download links in a separate dialog.
 - Choose System, Light, or Dark in Settings.
 
 本地构建安装包：
@@ -85,6 +89,17 @@ Machine-readable backend commands also expose the shared web-novel source pipeli
 python -m src.backend_cli --novel-source esjzone --novel-url "https://www.esjzone.cc/detail/xxxx.html" --output-dir dist
 python -m src.backend_cli --novel-source esjzone --novel-search "keyword" --novel-page 1
 ```
+
+LightNovel.fun supports listing volume IDs, checking the login session, and exporting chosen volumes. Repeat `--novel-volume` to select multiple volumes. Use `--novel-split-volumes` to create separate files.
+
+```powershell
+python -m src.backend_cli --lightnovel-check-session --novel-cookie-file "lightnovel.cookie.txt"
+python -m src.backend_cli --novel-source lightnovel --novel-url "https://www.lightnovel.fun/cn/book/1338" --novel-list-volumes
+python -m src.backend_cli --novel-source lightnovel --novel-url "https://www.lightnovel.fun/cn/book/1338" `
+  --novel-volume 36754 --novel-volume 36747 --novel-split-volumes --output-dir dist
+```
+
+For paid LightNovel.fun chapters, use `--lightnovel-preview` with the chosen volumes to obtain a read-only quote. After checking the quote, the CLI accepts `--novel-auto-purchase --novel-max-purchase-cost <coins>`. For EPUB resource posts, volume discovery returns the accessible links and chapter IDs. Quote selected posts with repeated `--lightnovel-resource <chapter-id>`, then use `--lightnovel-unlock-resources` with those IDs and the confirmed purchase budget to refresh the download links.
 
 Masiro requires a current login Cookie. Cloudflare may also bind the session to the browser User-Agent, so the WinUI login window captures and forwards both values. Automatic purchase is disabled by default. When enabled in WinUI, the app first previews the selected paid-chapter count, total cost, and account balance, then requires confirmation and locks the backend to that exact coin budget. A changed price stops the purchase.
 
@@ -148,8 +163,8 @@ Prerelease notes are cumulative from the latest stable release. For example, `v2
 预发布说明会从最近一个正式版之后累计。例如 `v2.1.0-beta2` 会包含 `2.1.0-beta2` 和 `2.1.0-beta1` 两段更新日志。
 
 ```bash
-git tag -s v2.2.0-beta1 -m "release: v2.2.0-beta1"
-git push origin beta v2.2.0-beta1
+git tag -s v2.3.0-beta1 -m "release: v2.3.0-beta1"
+git push origin beta v2.3.0-beta1
 
 git tag -s v2.2.0 -m "release: v2.2.0"
 git push origin main v2.2.0

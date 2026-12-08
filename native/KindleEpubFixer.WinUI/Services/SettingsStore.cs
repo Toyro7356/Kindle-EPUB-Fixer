@@ -14,6 +14,8 @@ public sealed class SettingsStore
     public bool RememberMasiroCookie { get; set; }
     public string MasiroCookie { get; set; } = string.Empty;
     public string MasiroUserAgent { get; set; } = string.Empty;
+    public bool RememberLightNovelCookie { get; set; }
+    public string LightNovelCookie { get; set; } = string.Empty;
 
     public List<FontAlias> LoadAliases()
     {
@@ -50,6 +52,8 @@ public sealed class SettingsStore
         RememberMasiroCookie = false;
         MasiroCookie = string.Empty;
         MasiroUserAgent = string.Empty;
+        RememberLightNovelCookie = false;
+        LightNovelCookie = string.Empty;
         if (!File.Exists(AppPaths.AppSettingsPath))
         {
             return;
@@ -91,6 +95,12 @@ public sealed class SettingsStore
             {
                 MasiroUserAgent = masiroUserAgent.GetString() ?? string.Empty;
             }
+            RememberLightNovelCookie = doc.RootElement.TryGetProperty("remember_lightnovel_cookie", out var rememberLightNovel)
+                && rememberLightNovel.ValueKind == JsonValueKind.True;
+            if (RememberLightNovelCookie && doc.RootElement.TryGetProperty("lightnovel_cookie", out var lightNovelCookie))
+            {
+                LightNovelCookie = lightNovelCookie.GetString() ?? string.Empty;
+            }
         }
         catch (JsonException)
         {
@@ -101,6 +111,8 @@ public sealed class SettingsStore
             RememberMasiroCookie = false;
             MasiroCookie = string.Empty;
             MasiroUserAgent = string.Empty;
+            RememberLightNovelCookie = false;
+            LightNovelCookie = string.Empty;
         }
     }
 
@@ -115,6 +127,8 @@ public sealed class SettingsStore
             ["remember_masiro_cookie"] = RememberMasiroCookie,
             ["masiro_cookie"] = RememberMasiroCookie ? MasiroCookie : string.Empty,
             ["masiro_user_agent"] = RememberMasiroCookie ? MasiroUserAgent : string.Empty,
+            ["remember_lightnovel_cookie"] = RememberLightNovelCookie,
+            ["lightnovel_cookie"] = RememberLightNovelCookie ? LightNovelCookie : string.Empty,
         };
         File.WriteAllText(AppPaths.AppSettingsPath, JsonSerializer.Serialize(payload, JsonOptions));
     }

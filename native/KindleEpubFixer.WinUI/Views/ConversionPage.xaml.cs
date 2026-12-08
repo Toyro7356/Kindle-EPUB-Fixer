@@ -30,6 +30,18 @@ public sealed partial class ConversionPage : UserControl
         ["https://masiro.me/", "https://www.masiro.me/", "https://masi.ro/", "https://www.masi.ro/"],
         ["masiro.me", "www.masiro.me", "masi.ro", "www.masi.ro"]);
 
+    private static readonly SourceConfig LightNovelConfig = new(
+        "lightnovel",
+        "轻之国度",
+        "https://www.lightnovel.fun/cn/book/...",
+        "https://www.lightnovel.fun/",
+        null,
+        ["https://www.lightnovel.fun/"],
+        ["lightnovel.fun", "www.lightnovel.fun"]);
+
+    private static readonly string[] LightNovelSessionCookies =
+        ["lk_security_key", "security_key", "lkSecurityKey", "pc_security_key"];
+
     private readonly MainWindow _window;
     private readonly BackendRunner _backend = new();
     private CancellationTokenSource? _cancellation;
@@ -41,6 +53,7 @@ public sealed partial class ConversionPage : UserControl
     private readonly Dictionary<string, SourceDraft> _drafts = new();
 
     private bool IsMasiro => _source == MasiroConfig;
+    private bool IsLightNovel => _source == LightNovelConfig;
     private bool _loading = true;
 
     public ConversionPage(MainWindow window)
@@ -68,22 +81,27 @@ public sealed partial class ConversionPage : UserControl
         }
 
         _loading = true;
-        _source = SourcePicker.SelectedIndex == 1 ? MasiroConfig : EsjzoneConfig;
+        _source = SourcePicker.SelectedIndex switch { 1 => MasiroConfig, 2 => LightNovelConfig, _ => EsjzoneConfig };
         var settings = _window.Settings;
         if (!_drafts.TryGetValue(_source.SourceId, out var draft))
         {
-            draft = IsMasiro
-                ? new("", "", settings.MasiroCookie, settings.MasiroUserAgent, settings.RememberMasiroCookie)
-                : new("", "", settings.EsjzoneCookie, "", settings.RememberEsjzoneCookie);
+            draft = _source.SourceId switch
+            {
+                "masiro" => new("", "", settings.MasiroCookie, settings.MasiroUserAgent, settings.RememberMasiroCookie),
+                "lightnovel" => new("", "", settings.LightNovelCookie, "", settings.RememberLightNovelCookie),
+                _ => new("", "", settings.EsjzoneCookie, "", settings.RememberEsjzoneCookie),
+            };
         }
         UrlBox.Text = draft.Url;
         UrlBox.PlaceholderText = _source.UrlPlaceholder;
         MaxChaptersBox.Text = draft.Chapters;
+        MaxChaptersBox.Visibility = IsLightNovel ? Visibility.Collapsed : Visibility.Visible;
         CookieBox.Password = draft.Cookie;
         UserAgentBox.Text = draft.UserAgent;
         RememberCookieBox.IsChecked = draft.Remember;
         LoginTitle.Text = $"登录 {_source.DisplayName}";
         LoginHint.Text = IsMasiro ? "使用网页登录以同步账户和浏览器信息。" : "有登录要求的章节可在这里登录。";
+        StartButton.Content = IsLightNovel ? "读取卷目录并转制" : "开始转制";
         UserAgentBox.Visibility = IsMasiro ? Visibility.Visible : Visibility.Collapsed;
         AutoPurchaseBox.Visibility = UserAgentBox.Visibility;
         AutoPurchaseBox.IsChecked = false;
@@ -169,9 +187,61 @@ public sealed partial class ConversionPage : UserControl
 
             var cookie = CookieBox.Password;
             var userAgent = IsMasiro ? UserAgentBox.Text.Trim() : "";
+            IReadOnlyList<string> volumeIds = [];
+            var splitVolumes = false;
+            if (IsLightNovel)
+            {
+                StatusText.Text = "正在读取卷目录…";
+                var catalog = await _backend.ReadNovelCatalogAsync(source.SourceId, url, cookie, userAgent, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (catalog.ResourcePosts is not null)
+                {
+                    var posts = catalog.ResourcePosts;
+                    while (true)
+                    {
+                        var selectedPosts = await ShowResourcePostsAsync(posts, !string.IsNullOrWhiteSpace(cookie));
+                        if (selectedPosts.Count == 0)
+                        {
+                            break;
+                        }
+                        StatusText.Text = "正在查询解锁费用…";
+                        var quote = await _backend.PreviewLightNovelPurchaseAsync(url, cookie, [], false, selectedPosts, cancellation.Token);
+                        if (!await ConfirmLightNovelPurchaseAsync(quote))
+                        {
+                            continue;
+                        }
+                        StatusText.Text = "正在解锁 EPUB 资源…";
+                        var refreshed = await _backend.UnlockLightNovelResourcesAsync(
+                            url, cookie, selectedPosts, quote.TotalCost, message => AppendLog(message), cancellation.Token);
+                        posts = refreshed.ResourcePosts ?? throw new InvalidOperationException("资源目录已变化，请重新读取。");
+                    }
+                    return;
+                }
+                var selection = await ChooseVolumesAsync(catalog.Volumes);
+                if (selection is null)
+                {
+                    return;
+                }
+                (volumeIds, splitVolumes) = selection.Value;
+            }
+
             var autoPurchase = IsMasiro && AutoPurchaseBox.IsChecked == true;
             int? approvedCost = null;
-            if (autoPurchase)
+            if (IsLightNovel)
+            {
+                StatusText.Text = "正在查询所选卷的阅读权限…";
+                var quote = await _backend.PreviewLightNovelPurchaseAsync(url, cookie, volumeIds, splitVolumes, [], cancellation.Token);
+                if (quote.ChapterCount > 0)
+                {
+                    if (!await ConfirmLightNovelPurchaseAsync(quote))
+                    {
+                        return;
+                    }
+                    autoPurchase = true;
+                    approvedCost = quote.TotalCost;
+                }
+            }
+            else if (autoPurchase)
             {
                 StatusText.Text = "正在查询付费章节和所需金币…";
                 var plan = await _backend.PreviewMasiroPurchaseAsync(url, cookie, userAgent,
@@ -190,7 +260,7 @@ public sealed partial class ConversionPage : UserControl
             }
 
             var hasWarnings = false;
-            _lastOutput = await _backend.BuildNovelAsync(
+            var outputs = await _backend.BuildNovelAsync(
                 source.SourceId,
                 url,
                 directory.Length == 0 ? _window.Settings.DefaultOutputDirectory : directory,
@@ -201,6 +271,8 @@ public sealed partial class ConversionPage : UserControl
                 maxChapters,
                 chapterStart,
                 chapterEnd,
+                volumeIds,
+                splitVolumes,
                 message =>
                 {
                     var entry = AppendLog(message);
@@ -220,8 +292,15 @@ public sealed partial class ConversionPage : UserControl
                 },
                 cancellation.Token);
 
-            ShowResult(hasWarnings ? "EPUB 已保存，请查看日志中的提示" : "EPUB 已保存",
-                _lastOutput, hasWarnings ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
+            _lastOutput = outputs[0];
+            var resultTitle = outputs.Count == 1 ? "EPUB 已保存" : $"已保存 {outputs.Count} 个 EPUB";
+            foreach (var path in outputs)
+            {
+                AppendLog($"已保存 {path}");
+            }
+            ShowResult(hasWarnings ? $"{resultTitle}，请查看日志中的提示" : resultTitle,
+                outputs.Count == 1 ? _lastOutput : Path.GetDirectoryName(_lastOutput) ?? "",
+                hasWarnings ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
         catch (OperationCanceledException)
         {
@@ -281,6 +360,185 @@ public sealed partial class ConversionPage : UserControl
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
+    private async Task<bool> ConfirmLightNovelPurchaseAsync(MasiroPurchasePlan plan)
+    {
+        if (!plan.LoggedIn)
+        {
+            ShowResult("需要登录", "请登录轻之国度后再解锁付费内容。", InfoBarSeverity.Warning);
+            return false;
+        }
+        if (plan.AccountBalance is int balance && plan.TotalCost > balance)
+        {
+            ShowResult("轻币不足", $"需要 {plan.TotalCost} 轻币，当前余额 {balance} 轻币。", InfoBarSeverity.Warning);
+            return false;
+        }
+        if (plan.ChapterCount == 0)
+        {
+            return true;
+        }
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
+            Title = "确认解锁",
+            Content = new TextBlock
+            {
+                Text = $"解锁 {plan.ChapterCount} 项内容需要 {plan.TotalCost} 轻币。"
+                    + (plan.AccountBalance is int amount ? $"\n当前余额 {amount} 轻币。" : "")
+                    + "\n确认后会自动解锁所选内容。",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = $"解锁（{plan.TotalCost} 轻币）",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    private async Task<(IReadOnlyList<string> Ids, bool Split)?> ChooseVolumesAsync(IReadOnlyList<SourceVolume> volumes)
+    {
+        if (volumes.Count == 1)
+        {
+            return (new[] { volumes[0].Id }, false);
+        }
+
+        var choices = new StackPanel();
+        var mode = new ComboBox { Header = "导出方式", HorizontalAlignment = HorizontalAlignment.Stretch };
+        mode.Items.Add("合并成一个 EPUB");
+        mode.Items.Add("每卷各生成一个 EPUB");
+        mode.SelectedIndex = 0;
+        var content = new StackPanel { Spacing = 8 };
+        content.Children.Add(new ScrollViewer { MaxHeight = 280, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = choices });
+        content.Children.Add(mode);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
+            Title = "选择要转制的卷",
+            Content = content,
+            PrimaryButtonText = "开始转制",
+            CloseButtonText = "取消",
+            IsPrimaryButtonEnabled = false,
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        var boxes = new List<CheckBox>();
+        void UpdateSelection(object sender, RoutedEventArgs args) =>
+            dialog.IsPrimaryButtonEnabled = boxes.Any(box => box.IsChecked == true);
+        foreach (var volume in volumes)
+        {
+            var box = new CheckBox { Content = $"{volume.Title}（{volume.ChapterCount} 章）", Tag = volume.Id };
+            box.Checked += UpdateSelection;
+            box.Unchecked += UpdateSelection;
+            boxes.Add(box);
+            choices.Children.Add(box);
+        }
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return null;
+        }
+        return (boxes.Where(box => box.IsChecked == true).Select(box => (string)box.Tag).ToArray(), mode.SelectedIndex == 1);
+    }
+
+    private async Task<IReadOnlyList<string>> ShowResourcePostsAsync(IReadOnlyList<SourceResourcePost> posts, bool signedIn)
+    {
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(new TextBlock
+        {
+            Text = signedIn ? "选择需要解锁的资源，或打开可用的下载页面。"
+                : "登录后可解锁付费资源。公开资源可直接获取。",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var selected = new List<CheckBox>();
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
+            Title = "EPUB 资源",
+            Content = new ScrollViewer { MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content },
+            PrimaryButtonText = "解锁所选",
+            IsPrimaryButtonEnabled = false,
+            CloseButtonText = "完成",
+        };
+        void UpdateSelection(object sender, RoutedEventArgs args)
+        {
+            var cost = selected.Where(box => box.IsChecked == true).Sum(box =>
+                posts.First(post => post.ChapterId == (string)box.Tag).CoinPrice);
+            dialog.IsPrimaryButtonEnabled = selected.Any(box => box.IsChecked == true);
+            dialog.PrimaryButtonText = cost > 0 ? $"解锁所选（{cost} 轻币）" : "解锁所选";
+        }
+        foreach (var post in posts)
+        {
+            var item = new StackPanel { Spacing = 6 };
+            item.Children.Add(new TextBlock
+            {
+                Text = post.VolumeTitle == post.ChapterTitle ? post.VolumeTitle : $"{post.VolumeTitle} · {post.ChapterTitle}",
+                TextWrapping = TextWrapping.Wrap,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            });
+            var accessHint = post.Access switch
+            {
+                "open" => post.Links.Count == 0 ? "可查看原帖中的下载说明" : "可下载",
+                "coin" => post.CoinPrice > 0 ? $"待解锁 · {post.CoinPrice} 轻币" : "待解锁",
+                "brave" => "限勇者账户阅读。",
+                _ => signedIn ? "请在原站确认访问权限。" : "请先登录轻之国度。",
+            };
+            if (accessHint.Length > 0)
+            {
+                item.Children.Add(new TextBlock { Text = accessHint, TextWrapping = TextWrapping.Wrap });
+            }
+
+            if (post.Access == "coin" && signedIn && post.CoinPrice > 0)
+            {
+                var choice = new CheckBox { Content = "选择此资源", Tag = post.ChapterId };
+                choice.Checked += UpdateSelection;
+                choice.Unchecked += UpdateSelection;
+                selected.Add(choice);
+                item.Children.Add(choice);
+            }
+            var buttons = new StackPanel { Spacing = 4 };
+            if (Uri.TryCreate(post.ReaderUrl, UriKind.Absolute, out var readerUri)
+                && readerUri.Scheme == "https" && readerUri.Host == "www.lightnovel.fun")
+            {
+                var openPost = new HyperlinkButton { Content = "打开原帖" };
+                openPost.Click += (_, _) => OpenLightNovelPost(readerUri);
+                buttons.Children.Add(openPost);
+            }
+            foreach (var link in post.Links)
+            {
+                if (Uri.TryCreate(link.Url, UriKind.Absolute, out var uri) && uri.Scheme == "https")
+                {
+                    var direct = uri.AbsolutePath.EndsWith(".epub", StringComparison.OrdinalIgnoreCase);
+                    var label = direct ? "下载 EPUB" : $"打开链接 · {uri.Host}";
+                    var button = new Button { Content = label };
+                    button.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(uri);
+                    buttons.Children.Add(button);
+                }
+            }
+            item.Children.Add(buttons);
+            content.Children.Add(new Border
+            {
+                Padding = new Thickness(12),
+                CornerRadius = new CornerRadius(8),
+                Style = (Style)Application.Current.Resources["CardStyle"],
+                Child = item,
+            });
+        }
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return [];
+        }
+        return selected.Where(box => box.IsChecked == true).Select(box => (string)box.Tag).ToArray();
+    }
+
+    private void OpenLightNovelPost(Uri url)
+    {
+        var reader = new SourceLoginWindow(_window, ActualTheme, "轻之国度原帖", null);
+        reader.Status.Text = "在网页中查看阅读权限和下载说明。";
+        reader.Capture.Visibility = Visibility.Collapsed;
+        reader.Browser.Source = url;
+        reader.Activate();
+    }
+
     private string AppendLog(string message)
     {
         var entry = ConversionLog.Format(message);
@@ -324,9 +582,12 @@ public sealed partial class ConversionPage : UserControl
     private bool SaveCookiePreference()
     {
         var settings = _window.Settings;
-        var previous = IsMasiro
-            ? (settings.RememberMasiroCookie, settings.MasiroCookie, settings.MasiroUserAgent)
-            : (settings.RememberEsjzoneCookie, settings.EsjzoneCookie, "");
+        var previous = _source?.SourceId switch
+        {
+            "masiro" => (settings.RememberMasiroCookie, settings.MasiroCookie, settings.MasiroUserAgent),
+            "lightnovel" => (settings.RememberLightNovelCookie, settings.LightNovelCookie, ""),
+            _ => (settings.RememberEsjzoneCookie, settings.EsjzoneCookie, ""),
+        };
         var remember = RememberCookieBox.IsChecked == true;
         var next = (remember, remember ? CookieBox.Password.Trim() : "", remember && IsMasiro ? UserAgentBox.Text.Trim() : "");
         if (next == previous)
@@ -339,6 +600,10 @@ public sealed partial class ConversionPage : UserControl
             if (IsMasiro)
             {
                 (settings.RememberMasiroCookie, settings.MasiroCookie, settings.MasiroUserAgent) = preference;
+            }
+            else if (IsLightNovel)
+            {
+                (settings.RememberLightNovelCookie, settings.LightNovelCookie) = (preference.Remember, preference.Cookie);
             }
             else
             {
@@ -377,7 +642,7 @@ public sealed partial class ConversionPage : UserControl
         maxChapters = null;
         chapterStart = null;
         chapterEnd = null;
-        var text = MaxChaptersBox.Text.Trim();
+        var text = IsLightNovel ? "" : MaxChaptersBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(text))
         {
             return true;
@@ -414,9 +679,12 @@ public sealed partial class ConversionPage : UserControl
             return false;
         }
 
-        return source == MasiroConfig
-            ? url.AbsolutePath.Equals("/admin/novelView", StringComparison.OrdinalIgnoreCase) && url.Query.Length > 1
-            : url.AbsolutePath.StartsWith("/detail/", StringComparison.OrdinalIgnoreCase);
+        return source.SourceId switch
+        {
+            "masiro" => url.AbsolutePath.Equals("/admin/novelView", StringComparison.OrdinalIgnoreCase) && url.Query.Length > 1,
+            "lightnovel" => url.IsDefaultPort && url.UserInfo.Length == 0 && Regex.IsMatch(url.AbsolutePath, @"^/(?:cn/)?book/[0-9]+/?$"),
+            _ => url.AbsolutePath.StartsWith("/detail/", StringComparison.OrdinalIgnoreCase),
+        };
     }
 
     private void Login_Click(object sender, RoutedEventArgs e)
@@ -429,18 +697,33 @@ public sealed partial class ConversionPage : UserControl
 
         var source = _source!;
         var isMasiro = source == MasiroConfig;
+        var isLightNovel = source == LightNovelConfig;
         var login = new SourceLoginWindow(_window, ActualTheme, $"{source.DisplayName} 网页登录",
-            isMasiro ? "重新登录" : source.AlternateLoginUrl is not null ? "打开 .one" : null);
+            isMasiro || isLightNovel ? "重新登录" : source.AlternateLoginUrl is not null ? "打开 .one" : null);
         var browser = login.Browser;
         var sawLoginPage = false;
         var capturing = false;
         var closed = false;
+        var checkingSession = false;
+        var autoCaptureAttempted = false;
+        var sessionCancellation = new CancellationTokenSource();
+        var sessionToken = sessionCancellation.Token;
+        var sessionTimer = isLightNovel ? login.DispatcherQueue.CreateTimer() : null;
+        if (sessionTimer is not null)
+        {
+            sessionTimer.Interval = TimeSpan.FromMilliseconds(800);
+        }
         _loginWindow = login;
         UpdateStartButton();
-        login.Status.Text = "请在网页中登录，也可以手动获取当前会话的 Cookie。";
+        login.Status.Text = isLightNovel
+            ? "请点击网站右上角的「登入/注册」完成登录。"
+            : "请在网页中登录，也可以手动获取当前会话的 Cookie。";
         login.Closed += (_, _) =>
         {
             closed = true;
+            sessionTimer?.Stop();
+            sessionCancellation.Cancel();
+            sessionCancellation.Dispose();
             _loginWindow = null;
             UpdateStartButton();
         };
@@ -457,22 +740,41 @@ public sealed partial class ConversionPage : UserControl
             login.Alternate.IsEnabled = false;
             try
             {
-                if (browser.Source is not { } current || !source.Hosts.Contains(current.Host, StringComparer.OrdinalIgnoreCase))
+                if (browser.Source is not { Scheme: "https" } current || !source.Hosts.Contains(current.Host, StringComparer.OrdinalIgnoreCase))
                 {
                     login.Status.Text = $"请先打开 {source.DisplayName} 的登录页面。";
                     return;
                 }
 
                 var cookieText = await ReadCookieHeaderAsync(browser, source);
+                if (isLightNovel && !closed)
+                {
+                    cookieText = await ReadLightNovelSessionCookieAsync(browser, cookieText);
+                }
                 var userAgent = isMasiro ? await ReadBrowserUserAgentAsync(browser) : string.Empty;
                 if (closed)
                 {
                     return;
                 }
-                if (string.IsNullOrWhiteSpace(cookieText))
+                if (string.IsNullOrWhiteSpace(cookieText) || (isLightNovel && !HasLightNovelSession(cookieText)))
                 {
                     login.Status.Text = "尚未读取到 Cookie，请确认已在网页中完成登录。";
                     return;
+                }
+
+                if (isLightNovel)
+                {
+                    login.Status.Text = "正在验证轻之国度登录…";
+                    var loggedIn = await _backend.VerifyLightNovelSessionAsync(cookieText, sessionToken);
+                    if (closed)
+                    {
+                        return;
+                    }
+                    if (!loggedIn)
+                    {
+                        login.Status.Text = "站点未确认登录，请重新登录后再获取 Cookie。";
+                        return;
+                    }
                 }
 
                 CookieBox.Password = cookieText;
@@ -524,6 +826,11 @@ public sealed partial class ConversionPage : UserControl
                 login.Status.Text = $"网页加载失败（{args.WebErrorStatus}）。";
                 return;
             }
+            if (sessionTimer is not null)
+            {
+                sessionTimer.Start();
+                return;
+            }
 
             var loggedIn = await LooksLoggedInAsync(browser);
             if (closed)
@@ -540,6 +847,38 @@ public sealed partial class ConversionPage : UserControl
                 login.Status.Text = "等待网页登录完成…";
             }
         };
+        if (sessionTimer is not null)
+        {
+            sessionTimer.Tick += async (_, _) =>
+            {
+                if (closed || capturing || checkingSession || autoCaptureAttempted || browser.Source is not { Scheme: "https" } current
+                    || !source.Hosts.Contains(current.Host, StringComparer.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+                checkingSession = true;
+                try
+                {
+                    var loggedIn = await browser.ExecuteScriptAsync("Boolean(document.querySelector('.header-user-avatar'))") == "true";
+                    if (!closed && loggedIn)
+                    {
+                        autoCaptureAttempted = true;
+                        await CaptureAsync(closeAfterCapture: true);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!closed)
+                    {
+                        login.Status.Text = $"登录状态读取失败：{ex.Message}";
+                    }
+                }
+                finally
+                {
+                    checkingSession = false;
+                }
+            };
+        }
         login.Capture.Click += async (_, _) => await CaptureAsync(closeAfterCapture: true);
         login.Alternate.Click += async (_, _) =>
         {
@@ -552,9 +891,16 @@ public sealed partial class ConversionPage : UserControl
 
             login.Alternate.IsEnabled = false;
             login.Capture.IsEnabled = false;
+            sessionTimer?.Stop();
             try
             {
                 await browser.EnsureCoreWebView2Async();
+                if (isLightNovel && browser.Source is { Scheme: "https" } current
+                    && source.Hosts.Contains(current.Host, StringComparer.OrdinalIgnoreCase))
+                {
+                    await browser.ExecuteScriptAsync(
+                        "['lk_security_key','security_key','lkSecurityKey','pc_security_key','lk_uid','uid','lkUserId','pc_uid'].forEach(key => localStorage.removeItem(key))");
+                }
                 var manager = browser.CoreWebView2.CookieManager;
                 foreach (var baseUrl in source.CookieBaseUrls)
                 {
@@ -572,6 +918,7 @@ public sealed partial class ConversionPage : UserControl
                 UserAgentBox.Text = string.Empty;
                 SaveCookiePreference();
                 sawLoginPage = true;
+                autoCaptureAttempted = false;
                 login.Status.Text = "旧会话已清除，请在网页中重新登录。";
                 browser.CoreWebView2.Navigate(source.LoginUrl);
             }
@@ -594,6 +941,33 @@ public sealed partial class ConversionPage : UserControl
 
         browser.Source = new Uri(source.LoginUrl);
         login.Activate();
+    }
+
+    private static bool HasLightNovelSession(string header) =>
+        header.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(pair => LightNovelSessionCookies.Any(name =>
+                pair.StartsWith(name + "=", StringComparison.Ordinal) && pair.Length > name.Length + 1));
+
+    private static async Task<string> ReadLightNovelSessionCookieAsync(WebView2 browser, string cookieHeader)
+    {
+        var script = """
+            (() => {
+                if (!['https://www.lightnovel.fun', 'https://lightnovel.fun'].includes(location.origin)) return '';
+                for (const name of ['lk_security_key', 'security_key', 'lkSecurityKey', 'pc_security_key']) {
+                    const value = localStorage.getItem(name);
+                    if (value) return encodeURIComponent(decodeURIComponent(value).trim());
+                }
+                return '';
+            })()
+            """;
+        var key = JsonSerializer.Deserialize<string>(await browser.ExecuteScriptAsync(script));
+        if (string.IsNullOrEmpty(key))
+        {
+            return cookieHeader;
+        }
+        var otherCookies = cookieHeader.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(pair => !LightNovelSessionCookies.Any(name => pair.StartsWith(name + "=", StringComparison.Ordinal)));
+        return string.Join("; ", otherCookies.Prepend($"lk_security_key={key}"));
     }
 
     private static async Task<bool> LooksLoggedInAsync(WebView2 webView)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .sources.esjzone import EsjzoneClient, EsjzoneSource
+from .sources.lightnovel import LightNovelClient, LightNovelSource
 from .sources.masiro import MasiroClient, MasiroSource
 from .utils import LogCallback, _default_log
 
@@ -19,6 +20,9 @@ def create_novel_source(
     normalized = source_id.strip().lower()
     if normalized == EsjzoneSource.source_id:
         return EsjzoneSource(EsjzoneClient(cookie=cookie), log)
+    if normalized == LightNovelSource.source_id:
+        return LightNovelSource(LightNovelClient(cookie=cookie, user_agent=user_agent), log,
+                                auto_purchase=auto_purchase, max_purchase_cost=max_purchase_cost)
     if normalized == MasiroSource.source_id:
         return MasiroSource(
             MasiroClient(
@@ -36,4 +40,4 @@ def create_novel_source(
 
 
 def available_novel_sources() -> tuple[str, ...]:
-    return (EsjzoneSource.source_id, MasiroSource.source_id)
+    return (EsjzoneSource.source_id, MasiroSource.source_id, LightNovelSource.source_id)

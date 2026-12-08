@@ -5,7 +5,12 @@ using System.Text.Json;
 namespace KindleEpubFixer.WinUI.Services;
 
 public sealed record BackendProgress(string Status, int Progress, string? Output);
-public sealed record MasiroPurchasePlan(int ChapterCount, int TotalCost, int? AccountBalance);
+public sealed record MasiroPurchasePlan(int ChapterCount, int TotalCost, int? AccountBalance, bool LoggedIn = true);
+public sealed record SourceVolume(string Id, string Title, int ChapterCount);
+public sealed record SourceResourceLink(string Label, string Url);
+public sealed record SourceResourcePost(
+    string VolumeTitle, string ChapterTitle, string ReaderUrl, string Access, int CoinPrice, IReadOnlyList<SourceResourceLink> Links, string ChapterId);
+public sealed record SourceCatalog(IReadOnlyList<SourceVolume> Volumes, IReadOnlyList<SourceResourcePost>? ResourcePosts);
 
 public sealed class BackendRunner
 {
@@ -22,7 +27,7 @@ public sealed class BackendRunner
         return await RunAsync(psi, onLog, onProgress, cancellationToken);
     }
 
-    public async Task<string> BuildNovelAsync(
+    public async Task<IReadOnlyList<string>> BuildNovelAsync(
         string sourceId,
         string bookUrl,
         string? outputDirectory,
@@ -33,19 +38,14 @@ public sealed class BackendRunner
         int? maxChapters,
         int? chapterStart,
         int? chapterEnd,
+        IReadOnlyList<string> volumeIds,
+        bool splitVolumes,
         Action<string> onLog,
         Action<BackendProgress> onProgress,
         CancellationToken cancellationToken)
     {
-        string? cookieFile = null;
-        try
+        return await WithCookieFileAsync(cookie, cancellationToken, async cookieFile =>
         {
-            if (!string.IsNullOrWhiteSpace(cookie))
-            {
-                cookieFile = Path.Combine(Path.GetTempPath(), $"kindle-epub-fixer-{sourceId}-{Guid.NewGuid():N}.cookie.txt");
-                await File.WriteAllTextAsync(cookieFile, CleanCookieHeader(cookie), Utf8NoBom, cancellationToken);
-            }
-
             var psi = CreateNovelStartInfo(
                 sourceId,
                 bookUrl,
@@ -57,7 +57,117 @@ public sealed class BackendRunner
                 maxChapters,
                 chapterStart,
                 chapterEnd);
-            return await RunAsync(psi, onLog, onProgress, cancellationToken);
+            foreach (var id in volumeIds)
+            {
+                psi.ArgumentList.Add("--novel-volume");
+                psi.ArgumentList.Add(id);
+            }
+            if (splitVolumes)
+            {
+                psi.ArgumentList.Add("--novel-split-volumes");
+            }
+            IReadOnlyList<string> outputs = [];
+            var output = await RunAsync(psi, onLog, onProgress, cancellationToken,
+                onOutputs: paths => outputs = paths);
+            return outputs.Count == 0 ? new[] { output } : outputs;
+        });
+    }
+
+    public async Task<SourceCatalog> ReadNovelCatalogAsync(
+        string sourceId,
+        string bookUrl,
+        string? cookie,
+        string? userAgent,
+        CancellationToken cancellationToken)
+    {
+        return await WithCookieFileAsync(cookie, cancellationToken, async cookieFile =>
+        {
+            var psi = CreateNovelStartInfo(sourceId, bookUrl, null, cookieFile, userAgent,
+                false, null, null, null, null);
+            psi.ArgumentList.Add("--novel-list-volumes");
+            SourceCatalog? catalog = null;
+            await RunAsync(psi, _ => { }, _ => { }, cancellationToken, onCatalog: result => catalog = result);
+            return catalog ?? throw new InvalidOperationException("后端未返回卷目录。");
+        });
+    }
+
+    public async Task<bool> VerifyLightNovelSessionAsync(string cookie, CancellationToken cancellationToken)
+    {
+        return await WithCookieFileAsync(cookie, cancellationToken, async cookieFile =>
+        {
+            var psi = CreateBaseStartInfo();
+            psi.ArgumentList.Add("--lightnovel-check-session");
+            if (cookieFile is not null)
+            {
+                psi.ArgumentList.Add("--novel-cookie-file");
+                psi.ArgumentList.Add(cookieFile);
+            }
+            bool? loggedIn = null;
+            await RunAsync(psi, _ => { }, _ => { }, cancellationToken, onSession: result => loggedIn = result);
+            return loggedIn ?? throw new InvalidOperationException("后端未返回轻之国度登录状态。");
+        });
+    }
+
+    public async Task<MasiroPurchasePlan> PreviewLightNovelPurchaseAsync(
+        string bookUrl, string cookie, IReadOnlyList<string> volumes, bool splitVolumes,
+        IReadOnlyList<string> resources, CancellationToken cancellationToken)
+    {
+        return await WithCookieFileAsync(cookie, cancellationToken, async cookieFile =>
+        {
+            var psi = CreateNovelStartInfo("lightnovel", bookUrl, null, cookieFile, null, false, null, null, null, null);
+            psi.ArgumentList.Add("--lightnovel-preview");
+            foreach (var id in volumes)
+            {
+                psi.ArgumentList.Add("--novel-volume");
+                psi.ArgumentList.Add(id);
+            }
+            if (splitVolumes)
+            {
+                psi.ArgumentList.Add("--novel-split-volumes");
+            }
+            AddResourceArguments(psi, resources);
+            MasiroPurchasePlan? plan = null;
+            await RunAsync(psi, _ => { }, _ => { }, cancellationToken, onPurchasePlan: result => plan = result);
+            return plan ?? throw new InvalidOperationException("后端未返回解锁报价。");
+        });
+    }
+
+    public async Task<SourceCatalog> UnlockLightNovelResourcesAsync(
+        string bookUrl, string cookie, IReadOnlyList<string> resources, int budget,
+        Action<string> onLog, CancellationToken cancellationToken)
+    {
+        return await WithCookieFileAsync(cookie, cancellationToken, async cookieFile =>
+        {
+            var psi = CreateNovelStartInfo("lightnovel", bookUrl, null, cookieFile, null, true, budget, null, null, null);
+            psi.ArgumentList.Add("--lightnovel-unlock-resources");
+            AddResourceArguments(psi, resources);
+            SourceCatalog? catalog = null;
+            await RunAsync(psi, onLog, _ => { }, cancellationToken, onCatalog: result => catalog = result);
+            return catalog ?? throw new InvalidOperationException("后端未返回解锁后的资源。");
+        });
+    }
+
+    private static void AddResourceArguments(ProcessStartInfo psi, IReadOnlyList<string> resources)
+    {
+        foreach (var id in resources)
+        {
+            psi.ArgumentList.Add("--lightnovel-resource");
+            psi.ArgumentList.Add(id);
+        }
+    }
+
+    private static async Task<T> WithCookieFileAsync<T>(
+        string? cookie, CancellationToken cancellationToken, Func<string?, Task<T>> run)
+    {
+        string? cookieFile = null;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(cookie))
+            {
+                cookieFile = Path.Combine(Path.GetTempPath(), $"kindle-epub-fixer-{Guid.NewGuid():N}.cookie.txt");
+                await File.WriteAllTextAsync(cookieFile, CleanCookieHeader(cookie), Utf8NoBom, cancellationToken);
+            }
+            return await run(cookieFile);
         }
         finally
         {
@@ -136,7 +246,10 @@ public sealed class BackendRunner
         Action<string> onLog,
         Action<BackendProgress> onProgress,
         CancellationToken cancellationToken,
-        Action<MasiroPurchasePlan>? onPurchasePlan = null)
+        Action<MasiroPurchasePlan>? onPurchasePlan = null,
+        Action<SourceCatalog>? onCatalog = null,
+        Action<bool>? onSession = null,
+        Action<IReadOnlyList<string>>? onOutputs = null)
     {
         using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
@@ -191,6 +304,17 @@ public sealed class BackendRunner
                         break;
                     case "done":
                         outputPath = root.GetProperty("output").GetString() ?? outputPath;
+                        if (onOutputs is not null && root.TryGetProperty("outputs", out var outputs))
+                        {
+                            onOutputs(outputs.EnumerateArray().Select(item => item.GetString()!)
+                                .Where(path => !string.IsNullOrWhiteSpace(path)).ToArray());
+                        }
+                        break;
+                    case "volumes":
+                        onCatalog?.Invoke(ReadSourceCatalog(root));
+                        break;
+                    case "session":
+                        onSession?.Invoke(root.GetProperty("logged_in").GetBoolean());
                         break;
                     case "purchase_plan":
                         var chapterCount = root.GetProperty("chapter_count").GetInt32();
@@ -199,7 +323,8 @@ public sealed class BackendRunner
                             && balanceElement.ValueKind == JsonValueKind.Number
                             ? balanceElement.GetInt32()
                             : null;
-                        onPurchasePlan?.Invoke(new MasiroPurchasePlan(chapterCount, totalCost, accountBalance));
+                        var loggedIn = !root.TryGetProperty("logged_in", out var loginElement) || loginElement.GetBoolean();
+                        onPurchasePlan?.Invoke(new MasiroPurchasePlan(chapterCount, totalCost, accountBalance, loggedIn));
                         break;
                     case "error":
                         backendError = root.GetProperty("message").GetString();
@@ -223,11 +348,36 @@ public sealed class BackendRunner
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? $"Backend exited with code {process.ExitCode}" : error);
         }
 
-        if (onPurchasePlan is null && string.IsNullOrWhiteSpace(outputPath))
+        if (onPurchasePlan is null && onCatalog is null && onSession is null && string.IsNullOrWhiteSpace(outputPath))
         {
             throw new InvalidOperationException("后端未返回输出文件。");
         }
         return outputPath;
+    }
+
+    private static SourceCatalog ReadSourceCatalog(JsonElement root)
+    {
+        var volumes = root.GetProperty("volumes").EnumerateArray()
+            .Select(item => new SourceVolume(
+                item.GetProperty("id").GetString()!,
+                item.GetProperty("title").GetString()!,
+                item.GetProperty("chapter_count").GetInt32()))
+            .ToArray();
+        if (!root.TryGetProperty("resource_posts", out var posts) || posts.ValueKind != JsonValueKind.Array)
+        {
+            return new SourceCatalog(volumes, null);
+        }
+        var resources = posts.EnumerateArray().Select(item => new SourceResourcePost(
+            item.GetProperty("volume_title").GetString()!,
+            item.GetProperty("chapter_title").GetString()!,
+            item.GetProperty("reader_url").GetString()!,
+            item.GetProperty("access").GetString()!,
+            item.GetProperty("coin_price").GetInt32(),
+            item.GetProperty("links").EnumerateArray()
+                .Select(link => new SourceResourceLink(link[0].GetString()!, link[1].GetString()!))
+                .ToArray(),
+            item.GetProperty("chapter_id").GetString()!)).ToArray();
+        return new SourceCatalog(volumes, resources);
     }
 
     private static ProcessStartInfo CreateBaseStartInfo()

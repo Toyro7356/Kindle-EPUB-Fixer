@@ -6,6 +6,21 @@ All notable changes are documented here.
 
 ## [Unreleased]
 
+## [2.3.0-beta1] - 2026-12-08
+
+### 网页小说转制 / Web novel conversion
+
+- 新增轻之国度书源，支持内置网页登录、Cookie 自动获取与服务端会话验证，并可按需保存登录信息。
+- Added LightNovel.fun with embedded browser sign-in, automatic Cookie capture, server-side session validation, and optional remembered sign-in.
+- 支持单卷和多卷小说转制。多卷可勾选指定卷、合并为一本 EPUB 或逐卷输出，合并目录按卷组织，并写入封面、作者、简介和标签等元数据。
+- Added single- and multi-volume conversion with volume selection, merged or separate EPUB output, nested volume TOCs, covers, authors, summaries, and tags.
+- 支持普通小说和 EPUB 资源帖的轻币解锁。预览所选内容的费用及可读取的余额，明确确认后解锁，并逐章复查价格与解锁结果。
+- Added coin unlocks for online novels and EPUB resource posts, with a cost and available-balance preview, explicit confirmation, and per-chapter price and access checks.
+- 按站点作品类型识别 EPUB 资源帖，在 WinUI 3 对话框显示资源权限、解锁选择、原帖与下载入口。资源文件下载后可在修复页导入。
+- EPUB resource posts are identified by the website's work type. A WinUI 3 dialog shows access status, unlock selection, original posts, and download links. Downloaded EPUBs can be imported into the repair view.
+- 轻之国度转制以选卷为主，保留其他书源的章节范围设置。受限章节或不完整正文会报告失败，避免导出残缺章节。
+- The LightNovel.fun conversion workflow uses volume selection, while other sources retain their chapter-range controls. Restricted or incomplete chapters fail conversion with an error.
+
 ## [2.2.0] - 2026-11-29
 
 ### 桌面端 / Desktop

@@ -13,7 +13,7 @@ import time
 import uuid
 import zipfile
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -31,6 +31,13 @@ class EpubConversionOptions:
     output_path: Optional[str] = None
     output_dir: Optional[str] = None
     validate_output: bool = True
+
+
+@dataclass
+class _NavEntry:
+    title: str
+    href: str
+    chapters: list[_NavEntry] = field(default_factory=list)
 
 
 def _safe_filename(value: str, default: str = "book") -> str:
@@ -180,7 +187,7 @@ class KindleNovelEpubConverter:
         if not content_chapters:
             raise RuntimeError("No readable chapters were provided by the source reader")
 
-        output_path = self._resolve_output_path(book, options)
+        output_path = self.resolve_output_path(book, options)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         with _temporary_work_dir() as temp_dir:
@@ -199,7 +206,7 @@ class KindleNovelEpubConverter:
 
         return str(output_path)
 
-    def _resolve_output_path(self, book: NovelBook, options: EpubConversionOptions) -> Path:
+    def resolve_output_path(self, book: NovelBook, options: EpubConversionOptions) -> Path:
         if options.output_path:
             path = Path(options.output_path)
             if path.exists() and path.is_dir():
@@ -236,8 +243,7 @@ class KindleNovelEpubConverter:
             manifest_items.append((f"asset-{_slug(asset_id)}", href, _media_type_for_path(href), asset_properties))
 
         spine_ids: list[str] = []
-        nav_points: list[tuple[int, str, str]] = []
-        nav_items: list[tuple[str, str, bool]] = []
+        nav_items: list[_NavEntry] = []
 
         if book.cover is not None:
             cover_href = "Text/cover.xhtml"
@@ -256,28 +262,33 @@ class KindleNovelEpubConverter:
         )
         manifest_items.append(("intro", intro_href, "application/xhtml+xml", ""))
         spine_ids.append("intro")
-        nav_points.append((1, "书籍信息", intro_href))
-        nav_items.append(("书籍信息", intro_href, False))
+        nav_items.append(_NavEntry("书籍信息", intro_href))
 
         chapter_index = 0
+        volume_index = 0
+        current_nav = nav_items
         for entry in book.chapters:
             if entry.is_volume:
-                continue
-
-            chapter_index += 1
-            item_id = f"chapter-{chapter_index:04d}"
-            href = f"Text/chapter-{chapter_index:04d}-{_slug(entry.title, 'chapter')}.xhtml"
+                volume_index += 1
+                item_id = f"volume-{volume_index:04d}"
+                href = f"Text/{item_id}.xhtml"
+                volume_nav = _NavEntry(entry.title, href)
+                nav_items.append(volume_nav)
+                current_nav = volume_nav.chapters
+            else:
+                chapter_index += 1
+                item_id = f"chapter-{chapter_index:04d}"
+                href = f"Text/{item_id}-{_slug(entry.title, 'chapter')}.xhtml"
+                current_nav.append(_NavEntry(entry.title, href))
             (oebps / href).write_text(
                 self._chapter_document(entry.title, entry.content_html, href, book.language, assets, entry.head_css),
                 encoding="utf-8",
             )
             manifest_items.append((item_id, href, "application/xhtml+xml", ""))
             spine_ids.append(item_id)
-            nav_points.append((len(nav_points) + 1, entry.title, href))
-            nav_items.append((entry.title, href, False))
 
         self._write_nav(oebps / "nav.xhtml", book, nav_items)
-        self._write_ncx(oebps / "toc.ncx", book, nav_points)
+        self._write_ncx(oebps / "toc.ncx", book, nav_items)
         self._write_opf(oebps / "content.opf", book, manifest_items, spine_ids)
 
     def _write_assets(self, book: NovelBook, image_dir: Path, font_dir: Path) -> dict[str, str]:
@@ -405,7 +416,7 @@ class KindleNovelEpubConverter:
         _sanitize_xhtml_fragment(wrapper)
         return _inner_xml(wrapper)
 
-    def _write_nav(self, path: Path, book: NovelBook, nav_items: list[tuple[str, str, bool]]) -> None:
+    def _write_nav(self, path: Path, book: NovelBook, nav_items: list[_NavEntry]) -> None:
         lines = [
             '<?xml version="1.0" encoding="utf-8"?>',
             "<!DOCTYPE html>",
@@ -417,32 +428,44 @@ class KindleNovelEpubConverter:
             "</head><body>",
             '<nav epub:type="toc" id="toc"><h1>目录</h1><ol>',
         ]
-        for title, href, is_volume in nav_items:
-            if is_volume or not href:
-                continue
-            lines.append(f'<li><a href="{_xml_escape(href)}">{_xml_escape(title)}</a></li>')
+        def append_entries(entries: list[_NavEntry]) -> None:
+            for entry in entries:
+                lines.append(f'<li><a href="{_xml_escape(entry.href)}">{_xml_escape(entry.title)}</a>')
+                if entry.chapters:
+                    lines.append("<ol>")
+                    append_entries(entry.chapters)
+                    lines.append("</ol>")
+                lines.append("</li>")
+
+        append_entries(nav_items)
         lines.extend(["</ol></nav>", "</body></html>"])
         path.write_text("\n".join(lines), encoding="utf-8")
 
-    def _write_ncx(self, path: Path, book: NovelBook, nav_points: list[tuple[int, str, str]]) -> None:
+    def _write_ncx(self, path: Path, book: NovelBook, nav_items: list[_NavEntry]) -> None:
         lines = [
             '<?xml version="1.0" encoding="utf-8"?>',
             '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">',
             "<head>",
-            f'<meta name="dtb:uid" content="{_xml_escape(_book_uuid(book.source_url))}"/>',
+            f'<meta name="dtb:uid" content="{_xml_escape(_book_uuid(book.identifier or book.source_url))}"/>',
             "</head>",
             f"<docTitle><text>{_xml_escape(book.title)}</text></docTitle>",
             "<navMap>",
         ]
-        for play_order, title, href in nav_points:
-            lines.extend(
-                [
+        play_order = 0
+
+        def append_entries(entries: list[_NavEntry]) -> None:
+            nonlocal play_order
+            for entry in entries:
+                play_order += 1
+                lines.extend([
                     f'<navPoint id="navPoint-{play_order}" playOrder="{play_order}">',
-                    f"<navLabel><text>{_xml_escape(title)}</text></navLabel>",
-                    f'<content src="{_xml_escape(href)}"/>',
-                    "</navPoint>",
-                ]
-            )
+                    f"<navLabel><text>{_xml_escape(entry.title)}</text></navLabel>",
+                    f'<content src="{_xml_escape(entry.href)}"/>',
+                ])
+                append_entries(entry.chapters)
+                lines.append("</navPoint>")
+
+        append_entries(nav_items)
         lines.extend(["</navMap>", "</ncx>"])
         path.write_text("\n".join(lines), encoding="utf-8")
 
@@ -457,7 +480,7 @@ class KindleNovelEpubConverter:
             '<?xml version="1.0" encoding="utf-8"?>',
             '<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="bookid" version="3.0">',
             '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">',
-            f'<dc:identifier id="bookid">{_xml_escape(_book_uuid(book.source_url))}</dc:identifier>',
+            f'<dc:identifier id="bookid">{_xml_escape(_book_uuid(book.identifier or book.source_url))}</dc:identifier>',
             f"<dc:title>{_xml_escape(book.title)}</dc:title>",
             f'<dc:creator id="creator">{_xml_escape(book.author or "未知作者")}</dc:creator>',
             '<meta refines="#creator" property="role" scheme="marc:relators">aut</meta>',

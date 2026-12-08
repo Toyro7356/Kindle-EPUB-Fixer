@@ -39,8 +39,8 @@ The desktop app is a native WinUI 3 frontend over a Python EPUB backend.
 
 - Repair EPUB uses a queue with direct selection actions, a themed file details dialog, and an editable output folder.
 - 「修复 EPUB」提供文件队列、选中项操作、随主题切换的详情弹窗和输出位置编辑。
-- Conversion supports ESJZone and Masiro, with separate sign-in details and chapter ranges.
-- 「转制」支持切换 ESJZone 和 Masiro，并分别保留登录信息和章节范围。
+- Conversion supports ESJZone, Masiro, and LightNovel.fun with separate sign-in details. The LightNovel.fun workflow uses volume selection, purchase confirmation, and an EPUB resource dialog.
+- 「转制」支持切换 ESJZone、Masiro 和轻之国度，并分别保留登录信息。轻之国度支持选择卷、解锁确认与 EPUB 资源弹窗。
 - Settings controls the app theme and font library.
 - 「设置」提供应用主题和字体库管理。
 - About: version and project information.

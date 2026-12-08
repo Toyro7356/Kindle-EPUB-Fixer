@@ -116,7 +116,7 @@ class EsjzoneChapterProcessorTests(unittest.TestCase):
 
 class EsjzoneRegistryTests(unittest.TestCase):
     def test_legacy_models_and_registry_remain_available(self) -> None:
-        self.assertEqual(available_novel_sources(), ("esjzone", "masiro"))
+        self.assertEqual(available_novel_sources(), ("esjzone", "masiro", "lightnovel"))
         self.assertIsInstance(create_novel_source("esjzone"), EsjzoneSource)
         self.assertEqual(EsjzoneBuildOptions(book_url="u").book_url, "u")
 

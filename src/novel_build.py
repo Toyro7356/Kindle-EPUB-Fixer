@@ -43,6 +43,8 @@ class NovelBuildOptions:
     chapter_timeout_seconds: float = 12.0
     slow_chapter_timeout_seconds: float = 60.0
     chapter_retries: int = 2
+    volume_ids: tuple[str, ...] = ()
+    split_volumes: bool = False
 
 
 @dataclass(frozen=True)
@@ -225,28 +227,56 @@ def build_novel_epub(
     options: NovelBuildOptions,
     log: LogCallback = _default_log,
 ) -> str:
-    log(f"Reading {source.display_name} source data")
-    book = source.read(
-        options.book_url,
-        NovelReadOptions(
-            max_chapters=options.max_chapters,
-            chapter_start=options.chapter_start,
-            chapter_end=options.chapter_end,
-            chapter_workers=options.chapter_workers,
-            slow_chapter_workers=options.slow_chapter_workers,
-            chapter_timeout_seconds=options.chapter_timeout_seconds,
-            slow_chapter_timeout_seconds=options.slow_chapter_timeout_seconds,
-            chapter_retries=options.chapter_retries,
-        ),
-    )
+    return build_novel_epubs(source, options, log)[0]
 
+
+def build_novel_epubs(
+    source: NovelSource,
+    options: NovelBuildOptions,
+    log: LogCallback = _default_log,
+) -> list[str]:
+    if options.split_volumes and options.output_path:
+        raise ValueError("按卷独立导出时请用 --output-dir 指定输出文件夹。")
+    log(f"Reading {source.display_name} source data")
+    read_options = NovelReadOptions(
+        max_chapters=options.max_chapters,
+        chapter_start=options.chapter_start,
+        chapter_end=options.chapter_end,
+        chapter_workers=options.chapter_workers,
+        slow_chapter_workers=options.slow_chapter_workers,
+        chapter_timeout_seconds=options.chapter_timeout_seconds,
+        slow_chapter_timeout_seconds=options.slow_chapter_timeout_seconds,
+        chapter_retries=options.chapter_retries,
+        volume_ids=options.volume_ids,
+    )
+    if options.split_volumes:
+        read_books = getattr(source, "read_books", None)
+        if read_books is None:
+            raise ValueError("当前书源不支持按卷独立导出。")
+        books = read_books(options.book_url, read_options, split=True)
+    else:
+        books = [source.read(options.book_url, read_options)]
     log("Converting source data to Kindle EPUB")
     converter = KindleNovelEpubConverter(log)
-    return converter.convert(
-        book,
-        EpubConversionOptions(
-            output_path=options.output_path,
-            output_dir=options.output_dir,
-            validate_output=options.validate_output,
-        ),
+    conversion = EpubConversionOptions(
+        output_path=options.output_path,
+        output_dir=options.output_dir,
+        validate_output=options.validate_output,
     )
+    if not options.split_volumes:
+        return [converter.convert(books[0], conversion)]
+
+    outputs: list[str] = []
+    used_paths: set[str] = set()
+    for book in books:
+        path = converter.resolve_output_path(book, conversion)
+        candidate = path
+        index = 2
+        while str(candidate).casefold() in used_paths:
+            candidate = path.with_name(f"{path.stem} ({index}){path.suffix}")
+            index += 1
+        used_paths.add(str(candidate).casefold())
+        outputs.append(converter.convert(book, EpubConversionOptions(
+            output_path=str(candidate), validate_output=conversion.validate_output,
+        )))
+    return outputs

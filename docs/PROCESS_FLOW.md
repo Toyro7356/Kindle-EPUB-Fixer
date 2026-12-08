@@ -171,6 +171,7 @@ The web-novel path is split into reusable layers:
 - `source_registry.py`: maps source ids such as `esjzone` to source adapters.
 - `sources/esjzone/`: ESJZone adapter package with client, parser, asset, chapter processor, model, and source modules.
 - `sources/masiro/`: authenticated Masiro adapter with Cookie/User-Agent HTTP access, detail and chapter parsing, and image packaging.
+- `sources/lightnovel.py`: LightNovel.fun session validation, volume discovery, paid-content quotes and unlocks, novel reading, and EPUB resource-post inspection.
 - `novel_epub.py`: site-independent EPUB writer.
 
 A future website should implement a source adapter that returns `NovelBook` data and should reuse the shared chapter scheduler and EPUB writer instead of duplicating conversion logic.
@@ -183,7 +184,7 @@ Web-novel chapter fetching uses two queues:
 2. Chapters that time out, or explicitly report slow behavior, move to the slow queue.
 3. The slow queue uses `slow_chapter_workers` workers and `slow_chapter_timeout_seconds` timeout, so slow chapters do not occupy normal queue slots.
 4. Non-timeout failures retry up to `chapter_retries` times.
-5. Chapters that still fail are skipped and logged; the book continues as long as at least one chapter succeeds.
+5. Chapters that still fail are skipped and logged by the scheduler. LightNovel.fun checks the selected chapter count before export and fails incomplete conversions.
 6. Prepared chapters are written in original chapter order, even when fetches complete out of order.
 
 Default values are conservative: 4 normal workers, 2 slow workers, 12 seconds for normal timeout, 60 seconds for slow timeout, and 2 retries.
@@ -222,3 +223,14 @@ The adapter reads metadata from `novelView`, collects chapter links from the epi
 When the user enables automatic purchase, WinUI first runs a read-only preview for the selected range. It shows the paid chapter count, total cost, and account balance, and requires an explicit confirmation. The confirmed total becomes a backend hard budget. For each priced chapter, the backend verifies the official payment page fields and CSRF token before posting to `/admin/pay`; it stops if the price or chapter id changes. Ambiguous network responses are verified with a read-only chapter request and are never retried as another payment POST.
 
 Masiro also applies a source-wide request gate: at most two normal chapter workers are used, request starts are spaced apart, and any HTTP 429 response creates one shared cooldown for all workers. The client honors `Retry-After` when supplied and otherwise uses bounded increasing delays.
+
+## LightNovel.fun / 轻之国度
+
+- The embedded browser captures the site Cookie and its current session key. The backend verifies the server-side session before using it for authenticated access.
+- 内置浏览器读取站点 Cookie 与当前会话信息，后端向服务器验证登录态。
+- The adapter reads the site's `work_type.code` to distinguish online novels from EPUB resource posts. Online novels reuse the chapter scheduler and EPUB writer, with volume selections and merged or separate output. Merged EPUBs include nested volume entries in both NAV and NCX.
+- 适配器根据站点的作品类型区分在线小说与 EPUB 资源帖。在线小说复用章节调度与生成管线，合并版的 NAV、NCX 均包含分卷目录。
+- EPUB resource posts return authorized download links and access status to the UI. External download pages open in the browser.
+- EPUB 资源帖向界面返回当前账户可访问的链接与权限状态，外部下载页面通过浏览器打开。
+- For both types, paid content is quoted before confirmation. The backend rechecks access, balance when provided, and prices before submitting purchases, then confirms that each chapter is unlocked.
+- 两种类型的付费内容均先查询费用，经确认后复查权限、可读余额和价格，逐项解锁并验证结果。

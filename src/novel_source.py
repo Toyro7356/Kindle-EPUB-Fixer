@@ -42,6 +42,7 @@ class NovelBook:
     cover: Optional[NovelAsset] = None
     assets: list[NovelAsset] = field(default_factory=list)
     chapters: list[NovelChapter] = field(default_factory=list)
+    identifier: str = ""
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class NovelReadOptions:
     chapter_timeout_seconds: float = 12.0
     slow_chapter_timeout_seconds: float = 60.0
     chapter_retries: int = 2
+    volume_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

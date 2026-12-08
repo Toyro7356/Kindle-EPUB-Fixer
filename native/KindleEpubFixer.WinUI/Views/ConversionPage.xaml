@@ -19,6 +19,7 @@
                         <ComboBox x:Name="SourcePicker" Header="书源" MinWidth="150" SelectionChanged="SourcePicker_SelectionChanged">
                             <ComboBoxItem Content="ESJZone" />
                             <ComboBoxItem Content="Masiro" />
+                            <ComboBoxItem Content="轻之国度" />
                         </ComboBox>
                         <TextBox x:Name="UrlBox" Header="书籍详情页地址" PlaceholderText="https://www.esjzone.cc/detail/..."
                                  TextChanged="UrlBox_TextChanged" />
