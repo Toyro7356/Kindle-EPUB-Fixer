@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Protocol, TypeVar
 
 from .novel_epub import EpubConversionOptions, KindleNovelEpubConverter
@@ -45,6 +45,7 @@ class NovelBuildOptions:
     chapter_retries: int = 2
     volume_ids: tuple[str, ...] = ()
     split_volumes: bool = False
+    front_matter_overrides: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -248,6 +249,7 @@ def build_novel_epubs(
         slow_chapter_timeout_seconds=options.slow_chapter_timeout_seconds,
         chapter_retries=options.chapter_retries,
         volume_ids=options.volume_ids,
+        front_matter_overrides=options.front_matter_overrides,
     )
     if options.split_volumes:
         read_books = getattr(source, "read_books", None)

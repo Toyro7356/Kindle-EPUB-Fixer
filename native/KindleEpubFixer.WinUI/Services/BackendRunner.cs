@@ -6,7 +6,7 @@ namespace KindleEpubFixer.WinUI.Services;
 
 public sealed record BackendProgress(string Status, int Progress, string? Output);
 public sealed record MasiroPurchasePlan(int ChapterCount, int TotalCost, int? AccountBalance, bool LoggedIn = true);
-public sealed record SourceVolume(string Id, string Title, int ChapterCount);
+public sealed record SourceVolume(string Id, string Title, int ChapterCount, string FirstChapterTitle, string FrontMatterDetection);
 public sealed record SourceResourceLink(string Label, string Url);
 public sealed record SourceResourcePost(
     string VolumeTitle, string ChapterTitle, string ReaderUrl, string Access, int CoinPrice, IReadOnlyList<SourceResourceLink> Links, string ChapterId);
@@ -40,6 +40,7 @@ public sealed class BackendRunner
         int? chapterEnd,
         IReadOnlyList<string> volumeIds,
         bool splitVolumes,
+        IReadOnlyDictionary<string, bool> frontMatterOverrides,
         Action<string> onLog,
         Action<BackendProgress> onProgress,
         CancellationToken cancellationToken)
@@ -65,6 +66,11 @@ public sealed class BackendRunner
             if (splitVolumes)
             {
                 psi.ArgumentList.Add("--novel-split-volumes");
+            }
+            foreach (var (id, useFrontMatter) in frontMatterOverrides)
+            {
+                psi.ArgumentList.Add("--lightnovel-front-matter");
+                psi.ArgumentList.Add($"{id}={(useFrontMatter ? "on" : "off")}");
             }
             IReadOnlyList<string> outputs = [];
             var output = await RunAsync(psi, onLog, onProgress, cancellationToken,
@@ -361,7 +367,9 @@ public sealed class BackendRunner
             .Select(item => new SourceVolume(
                 item.GetProperty("id").GetString()!,
                 item.GetProperty("title").GetString()!,
-                item.GetProperty("chapter_count").GetInt32()))
+                item.GetProperty("chapter_count").GetInt32(),
+                item.TryGetProperty("first_chapter_title", out var title) ? title.GetString() ?? "" : "",
+                item.TryGetProperty("front_matter_detection", out var detection) ? detection.GetString() ?? "unknown" : "unknown"))
             .ToArray();
         if (!root.TryGetProperty("resource_posts", out var posts) || posts.ValueKind != JsonValueKind.Array)
         {

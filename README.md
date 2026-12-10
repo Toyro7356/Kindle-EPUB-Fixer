@@ -44,17 +44,19 @@ Kindle EPUB Fixer repairs EPUB files for Kindle and Send to Kindle, and can also
 
 ### Windows GUI
 
-下载 2.3.0-beta1 的 Windows x64 预发布安装包并运行。 [下载 KindleEpubFixer-2.3.0-beta1-Setup.exe](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v2.3.0-beta1/KindleEpubFixer-2.3.0-beta1-Setup.exe)
+下载 2.3.0 的 Windows x64 安装包并运行。 [下载 KindleEpubFixer-2.3.0-Setup.exe](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v2.3.0/KindleEpubFixer-2.3.0-Setup.exe)
 
-Download and run the Windows x64 prerelease installer for 2.3.0-beta1. [Release notes](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v2.3.0-beta1)
+Download and run the Windows x64 installer for 2.3.0. [Release notes](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v2.3.0)
 
 - 在「修复 EPUB」页添加或拖入文件，设置输出位置并开始修复。完成后可在文件详情查看日志并打开输出文件夹。
 - 在「转制」页选择书源，填入书籍地址和可选的章节范围。需要登录时可打开独立的网页登录窗口。
 - 轻之国度网页登录后会验证 Cookie。在线小说可勾选整卷，合并或按卷生成 EPUB。付费章节与 EPUB 资源支持先查询轻币费用，再确认批量解锁。EPUB 资源帖会显示可用的下载链接，下载后可在「修复」页导入。
+- 轻之国度的选卷弹窗支持全选、取消全选，并显示各卷的第一章和卷首识别结果。勾选「将第一章用作卷首」可提取封面和简介。取消勾选时使用站点提供的资料。
 - 在「设置 → 应用主题」选择跟随系统、浅色或深色。
 - On the Repair EPUB page, add or drop files, select the output folder, and start the repair. Open a file's details to read its log or open its output folder.
 - On the Conversion page, select a source and enter a book URL and an optional chapter range. LightNovel.fun also supports choosing volumes and exporting them together or separately.
 - For LightNovel.fun, sign in to access restricted content. Choose volumes and confirm any quoted coin cost. EPUB resource posts show the original posts and download links in a separate dialog.
+- The LightNovel.fun volume dialog supports Select all and Clear selection. It shows each first chapter and lets you override whether the chapter supplies the cover and synopsis.
 - Choose System, Light, or Dark in Settings.
 
 本地构建安装包：
@@ -91,6 +93,8 @@ python -m src.backend_cli --novel-source esjzone --novel-search "keyword" --nove
 ```
 
 LightNovel.fun supports listing volume IDs, checking the login session, and exporting chosen volumes. Repeat `--novel-volume` to select multiple volumes. Use `--novel-split-volumes` to create separate files.
+
+Use `--lightnovel-front-matter 36754=on` to treat volume 36754's first chapter as front matter or `--lightnovel-front-matter 36754=off` to use the site's metadata. Repeat the option to override multiple volumes.
 
 ```powershell
 python -m src.backend_cli --lightnovel-check-session --novel-cookie-file "lightnovel.cookie.txt"
@@ -158,14 +162,14 @@ Beta 版本从 `beta` 分支打签名 tag，正式版从 `main` 分支打签名 
 
 Beta releases are tagged from `beta`; stable releases are tagged from `main`. GitHub Actions builds the installer and publishes the matching release.
 
-Prerelease notes are cumulative from the latest stable release. For example, `v2.1.0-beta2` includes both `2.1.0-beta2` and `2.1.0-beta1` changelog entries.
+Release notes for both stable and beta builds include all changelog entries from the current version back to the previous stable release. For example, `v2.3.0` includes the entries for `2.3.0` and `2.3.0-beta1`.
 
-预发布说明会从最近一个正式版之后累计。例如 `v2.1.0-beta2` 会包含 `2.1.0-beta2` 和 `2.1.0-beta1` 两段更新日志。
+正式版与预发布版的说明均包含自上一个正式版以来的更新。例如 `v2.3.0` 包含 `2.3.0` 和 `2.3.0-beta1` 两段更新日志。
 
 ```bash
 git tag -s v2.3.0-beta1 -m "release: v2.3.0-beta1"
 git push origin beta v2.3.0-beta1
 
-git tag -s v2.2.0 -m "release: v2.2.0"
-git push origin main v2.2.0
+git tag -s v2.3.0 -m "release: v2.3.0"
+git push origin main v2.3.0
 ```

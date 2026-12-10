@@ -188,6 +188,7 @@ public sealed partial class ConversionPage : UserControl
             var cookie = CookieBox.Password;
             var userAgent = IsMasiro ? UserAgentBox.Text.Trim() : "";
             IReadOnlyList<string> volumeIds = [];
+            IReadOnlyDictionary<string, bool> frontMatterOverrides = new Dictionary<string, bool>();
             var splitVolumes = false;
             if (IsLightNovel)
             {
@@ -222,7 +223,7 @@ public sealed partial class ConversionPage : UserControl
                 {
                     return;
                 }
-                (volumeIds, splitVolumes) = selection.Value;
+                (volumeIds, splitVolumes, frontMatterOverrides) = selection.Value;
             }
 
             var autoPurchase = IsMasiro && AutoPurchaseBox.IsChecked == true;
@@ -273,6 +274,7 @@ public sealed partial class ConversionPage : UserControl
                 chapterEnd,
                 volumeIds,
                 splitVolumes,
+                frontMatterOverrides,
                 message =>
                 {
                     var entry = AppendLog(message);
@@ -395,21 +397,37 @@ public sealed partial class ConversionPage : UserControl
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
-    private async Task<(IReadOnlyList<string> Ids, bool Split)?> ChooseVolumesAsync(IReadOnlyList<SourceVolume> volumes)
+    private async Task<(IReadOnlyList<string> Ids, bool Split, IReadOnlyDictionary<string, bool> FrontMatter)?>
+        ChooseVolumesAsync(IReadOnlyList<SourceVolume> volumes)
     {
-        if (volumes.Count == 1)
-        {
-            return (new[] { volumes[0].Id }, false);
-        }
-
-        var choices = new StackPanel();
+        var singleVolume = volumes.Count == 1;
+        var choices = new StackPanel { Spacing = 8 };
         var mode = new ComboBox { Header = "导出方式", HorizontalAlignment = HorizontalAlignment.Stretch };
         mode.Items.Add("合并成一个 EPUB");
         mode.Items.Add("每卷各生成一个 EPUB");
         mode.SelectedIndex = 0;
         var content = new StackPanel { Spacing = 8 };
+        content.Children.Add(new TextBlock
+        {
+            Text = "将第一章用作卷首可提取该卷的封面和简介。请按需调整自动识别结果。",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var selectAll = new Button { Content = "全选" };
+        var clearAll = new Button { Content = "取消全选", IsEnabled = false };
+        if (!singleVolume)
+        {
+            content.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { selectAll, clearAll },
+            });
+        }
         content.Children.Add(new ScrollViewer { MaxHeight = 280, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = choices });
-        content.Children.Add(mode);
+        if (!singleVolume)
+        {
+            content.Children.Add(mode);
+        }
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -418,25 +436,74 @@ public sealed partial class ConversionPage : UserControl
             Content = content,
             PrimaryButtonText = "开始转制",
             CloseButtonText = "取消",
-            IsPrimaryButtonEnabled = false,
+            IsPrimaryButtonEnabled = singleVolume,
             DefaultButton = ContentDialogButton.Primary,
         };
-        var boxes = new List<CheckBox>();
-        void UpdateSelection(object sender, RoutedEventArgs args) =>
-            dialog.IsPrimaryButtonEnabled = boxes.Any(box => box.IsChecked == true);
+        var boxes = new List<(string Id, CheckBox Include, CheckBox UseFrontMatter)>();
+        void UpdateSelection(object sender, RoutedEventArgs args)
+        {
+            var count = boxes.Count(row => row.Include.IsChecked == true);
+            dialog.IsPrimaryButtonEnabled = count > 0;
+            selectAll.IsEnabled = count < boxes.Count;
+            clearAll.IsEnabled = count > 0;
+        }
         foreach (var volume in volumes)
         {
-            var box = new CheckBox { Content = $"{volume.Title}（{volume.ChapterCount} 章）", Tag = volume.Id };
-            box.Checked += UpdateSelection;
-            box.Unchecked += UpdateSelection;
-            boxes.Add(box);
-            choices.Children.Add(box);
+            var include = new CheckBox { IsChecked = singleVolume };
+            include.Content = new TextBlock
+            {
+                Text = $"{volume.Title}（{volume.ChapterCount} 章）",
+                TextWrapping = TextWrapping.Wrap,
+            };
+            var detectionText = volume.FrontMatterDetection switch
+            {
+                "title" => "已识别卷首（标题匹配）",
+                "summary" => "已识别卷首（首章含简介）",
+                "none" => "未识别到卷首",
+                _ => "未能确认卷首",
+            };
+            var useFrontMatter = new CheckBox
+            {
+                Content = "将第一章用作卷首",
+                IsChecked = volume.FrontMatterDetection is "title" or "summary",
+                IsEnabled = singleVolume,
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(useFrontMatter, $"{volume.Title}：将第一章用作卷首");
+            void OnVolumeSelection(object sender, RoutedEventArgs args)
+            {
+                useFrontMatter.IsEnabled = include.IsChecked == true;
+                UpdateSelection(sender, args);
+            }
+            include.Checked += OnVolumeSelection;
+            include.Unchecked += OnVolumeSelection;
+            boxes.Add((volume.Id, include, useFrontMatter));
+            var firstChapter = string.IsNullOrWhiteSpace(volume.FirstChapterTitle) ? "" : $"\n第一章：{volume.FirstChapterTitle}";
+            choices.Children.Add(new StackPanel
+            {
+                Children =
+                {
+                    include,
+                    new StackPanel
+                    {
+                        Margin = new Thickness(28, 0, 0, 0),
+                        Children =
+                        {
+                            new TextBlock { Text = detectionText + firstChapter, TextWrapping = TextWrapping.Wrap },
+                            useFrontMatter,
+                        },
+                    },
+                },
+            });
         }
+        selectAll.Click += (_, _) => boxes.ForEach(row => row.Include.IsChecked = true);
+        clearAll.Click += (_, _) => boxes.ForEach(row => row.Include.IsChecked = false);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
             return null;
         }
-        return (boxes.Where(box => box.IsChecked == true).Select(box => (string)box.Tag).ToArray(), mode.SelectedIndex == 1);
+        var selected = boxes.Where(row => row.Include.IsChecked == true).ToArray();
+        return (selected.Select(row => row.Id).ToArray(), mode.SelectedIndex == 1,
+            selected.ToDictionary(row => row.Id, row => row.UseFrontMatter.IsChecked == true));
     }
 
     private async Task<IReadOnlyList<string>> ShowResourcePostsAsync(IReadOnlyList<SourceResourcePost> posts, bool signedIn)

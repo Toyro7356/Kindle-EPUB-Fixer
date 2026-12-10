@@ -56,6 +56,7 @@ class NovelReadOptions:
     slow_chapter_timeout_seconds: float = 60.0
     chapter_retries: int = 2
     volume_ids: tuple[str, ...] = ()
+    front_matter_overrides: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

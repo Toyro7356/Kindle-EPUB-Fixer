@@ -296,7 +296,7 @@ class KindleNovelEpubConverter:
         seen_filenames: set[str] = set()
 
         all_assets = list(book.assets)
-        if book.cover is not None:
+        if book.cover is not None and all(asset.id != book.cover.id for asset in all_assets):
             all_assets.insert(0, book.cover)
 
         for asset in all_assets:

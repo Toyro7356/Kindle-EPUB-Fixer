@@ -6,6 +6,17 @@ All notable changes are documented here.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-10
+
+### 轻之国度转制 / LightNovel.fun conversion
+
+- 自动识别每卷第一章中的卷首、翻译、录入或出版信息。标题不明确时，检查首章中的简介小节。
+- Detects volume front matter from first-chapter titles such as translation, transcription, or publication notes. When the title is inconclusive, checks the chapter for a synopsis.
+- 选卷弹窗显示首章标题和识别结果，支持逐卷勾选或取消「将第一章用作卷首」。单卷也可调整。多卷选择支持全选和取消全选。
+- The volume dialog shows the first chapter and its detection result. Readers can override the result for each volume, including single-volume books. Multi-volume selection supports Select all and Clear selection.
+- 优先从卷首提取简介和封面，封面优先采用有标记的图片或首张竖版图。缺少可用内容时回落到站点资料。合并版使用首个导出卷的封面，并按卷列出可用简介。
+- Uses the front-matter synopsis and prefers an explicitly marked cover or the first portrait image. Missing metadata falls back to the site's records. Merged EPUBs use the first exported volume's cover and list available synopses by volume.
+
 ## [2.3.0-beta1] - 2026-12-08
 
 ### 网页小说转制 / Web novel conversion

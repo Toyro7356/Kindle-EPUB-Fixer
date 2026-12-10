@@ -61,6 +61,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--lightnovel-unlock-resources", action="store_true", help="Unlock quoted EPUB resource posts")
     parser.add_argument("--novel-volume", action="append", default=[], help="LightNovel.fun volume ID to include (repeatable)")
     parser.add_argument("--novel-split-volumes", action="store_true", help="Export one EPUB per selected volume")
+    parser.add_argument("--lightnovel-front-matter", action="append", default=[], metavar="VOLUME=on|off",
+                        help="Override automatic first-chapter front matter detection (repeatable)")
     parser.add_argument("--novel-search", help="Search a website novel source by keyword")
     parser.add_argument("--novel-page", type=int, default=1, help="Website novel source search page")
     parser.add_argument("--novel-cookie", help="Raw Cookie header value for the website novel source")
@@ -134,7 +136,7 @@ def main() -> None:
             _emit("error", message=str(exc))
             sys.exit(1)
 
-    if args.novel_url or args.novel_list_volumes or args.novel_volume or args.novel_split_volumes:
+    if args.novel_url or args.novel_list_volumes or args.novel_volume or args.novel_split_volumes or args.lightnovel_front_matter:
         try:
             if not args.novel_source:
                 raise ValueError("Missing required argument: --novel-source")
@@ -155,8 +157,14 @@ def main() -> None:
                 log=log,
             )
             if (args.novel_list_volumes or args.novel_volume or args.novel_split_volumes or args.lightnovel_preview
-                or args.lightnovel_resource or args.lightnovel_unlock_resources) and not isinstance(source, LightNovelSource):
+                or args.lightnovel_resource or args.lightnovel_unlock_resources or args.lightnovel_front_matter) and not isinstance(source, LightNovelSource):
                 raise ValueError("当前书源不支持按卷选择。")
+            front_matter_overrides = {}
+            for setting in args.lightnovel_front_matter:
+                volume, _, mode = setting.partition("=")
+                if not volume or mode not in ("on", "off") or volume in front_matter_overrides:
+                    raise ValueError("卷首设置应为 VOLUME=on 或 VOLUME=off，同一卷只能设置一次。")
+                front_matter_overrides[volume] = mode == "on"
             if args.lightnovel_preview:
                 plan = source.preview_purchase(
                     args.novel_url, NovelReadOptions(
@@ -171,8 +179,11 @@ def main() -> None:
                     volumes, resource_posts = source.unlock_resources(args.novel_url, tuple(args.lightnovel_resource))
                 else:
                     volumes, resource_posts = source.inspect_catalog(args.novel_url)
-                _emit("volumes", volumes=[{"id": volume.id, "title": volume.title, "chapter_count": volume.chapter_count}
-                                          for volume in volumes],
+                _emit("volumes", volumes=[{
+                    "id": volume.id, "title": volume.title, "chapter_count": volume.chapter_count,
+                    "first_chapter_title": volume.first_chapter_title,
+                    "front_matter_detection": volume.front_matter_detection,
+                } for volume in volumes],
                       resource_posts=None if resource_posts is None else [asdict(post) for post in resource_posts])
                 return
 
@@ -194,6 +205,7 @@ def main() -> None:
                     chapter_retries=args.chapter_retries,
                     volume_ids=tuple(args.novel_volume),
                     split_volumes=args.novel_split_volumes,
+                    front_matter_overrides=front_matter_overrides,
                 ),
                 log=log,
             )

@@ -230,6 +230,8 @@ Masiro also applies a source-wide request gate: at most two normal chapter worke
 - 内置浏览器读取站点 Cookie 与当前会话信息，后端向服务器验证登录态。
 - The adapter reads the site's `work_type.code` to distinguish online novels from EPUB resource posts. Online novels reuse the chapter scheduler and EPUB writer, with volume selections and merged or separate output. Merged EPUBs include nested volume entries in both NAV and NCX.
 - 适配器根据站点的作品类型区分在线小说与 EPUB 资源帖。在线小说复用章节调度与生成管线，合并版的 NAV、NCX 均包含分卷目录。
+- For online novels, the adapter detects front matter from the first chapter's title or synopsis and accepts per-volume overrides. The EPUB uses the available front-matter cover and synopsis, with site metadata as a fallback.
+- 在线小说通过首章标题或简介识别卷首，支持逐卷手动覆盖。生成 EPUB 时优先使用卷首的封面与简介，缺少时使用站点资料。
 - EPUB resource posts return authorized download links and access status to the UI. External download pages open in the browser.
 - EPUB 资源帖向界面返回当前账户可访问的链接与权限状态，外部下载页面通过浏览器打开。
 - For both types, paid content is quoted before confirmation. The backend rechecks access, balance when provided, and prices before submitting purchases, then confirms that each chapter is unlocked.

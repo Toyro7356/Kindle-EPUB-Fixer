@@ -9,6 +9,7 @@ from unittest.mock import Mock
 from zipfile import ZipFile
 
 from lxml import etree
+from PIL import Image
 
 from src.novel_build import NovelBuildOptions, build_novel_epubs
 from src.sources.lightnovel import BASE_URL, LightNovelClient, LightNovelSource, _ChapterRef
@@ -153,6 +154,78 @@ class LightNovelTests(unittest.TestCase):
                 source.log,
             )
             self.assertEqual([Path(path).stem for path in separate], ["Example - Volume 1", "Example - Volume 3"])
+
+    def test_volume_front_matter_overrides_metadata_and_reuses_cover(self):
+        client = Mock(spec=LightNovelClient)
+        titles = ("錄入信息+下載", "出版资料", "第一章")
+        pages = (
+            "<p>翻譯：Tester</p><img src='/ill.png'><img src='/cover.png' alt='封面'>"
+            "<p>【簡介】<br>第一卷的<strong>简介</strong>。<br>第二段。</p><h2>CONTENTS</h2><p>第一章</p>",
+            "<p>译者：Tester</p>",
+            "<p>正文</p><img src='/scene.png'>",
+        )
+
+        def catalog(operation, **kwargs):
+            if operation == "get-book-volumes":
+                return [
+                    {"volume_id": index, "title": f"Volume {index}", "chapter_count": 1}
+                    for index in range(1, 4)
+                ]
+            volume = int(kwargs["volume_id"])
+            return [{"chapter_id": volume, "title": titles[volume - 1]}]
+
+        def read_api(operation, **kwargs):
+            if operation == "get-book-detail":
+                return {"title": "Example", "summary": "Fallback summary", "cover_url": "/series.png"}
+            if operation == "get-volume-chapters":
+                return {"list": catalog(operation, **kwargs)}
+            return {"unlocked": 1, "body_snapshot": {"body_html": pages[int(kwargs["chapter_id"]) - 1]}}
+
+        with io.BytesIO() as data:
+            Image.new("RGB", (16, 24)).save(data, format="PNG")
+            client.request.return_value = data.getvalue()
+        client.catalog.side_effect = catalog
+        client.read_api.side_effect = read_api
+        source = LightNovelSource(client, lambda message: None)
+        url = f"{BASE_URL}/cn/book/1"
+        volumes, _ = source.inspect_catalog(url)
+        self.assertEqual([volume.first_chapter_title for volume in volumes], list(titles))
+        self.assertEqual([volume.front_matter_detection for volume in volumes], ["title", "title", "none"])
+
+        with tempfile.TemporaryDirectory() as directory:
+            first, second, third = build_novel_epubs(
+                source, NovelBuildOptions(url, output_dir=directory, split_volumes=True), source.log,
+            )
+            for filename, desc, cover in (
+                (first, "第一卷的简介。\n第二段。", "Images/chapter-0001-002.png"),
+                (second, "Fallback summary", "Images/cover.png"),
+                (third, "Fallback summary", "Images/cover.png"),
+            ):
+                with ZipFile(filename) as epub:
+                    opf = etree.fromstring(epub.read("OEBPS/content.opf"))
+                    self.assertEqual(opf.xpath("string(//*[local-name()='description'])"), desc)
+                    href = opf.xpath("string(//*[@properties='cover-image']/@href)")
+                    self.assertEqual(href, cover)
+                    self.assertEqual(epub.namelist().count(f"OEBPS/{href}"), 1)
+                    self.assertNotIn(f"OEBPS/{href[:-4]}-2.png", epub.namelist())
+                    intro = etree.fromstring(epub.read("OEBPS/Text/intro.xhtml"))
+                    self.assertIn(desc.splitlines()[0], "".join(intro.itertext()))
+
+            disabled, enabled = build_novel_epubs(
+                source,
+                NovelBuildOptions(
+                    url, output_dir=directory, split_volumes=True, volume_ids=("1", "3"),
+                    front_matter_overrides={"1": False, "3": True},
+                ),
+                source.log,
+            )
+            for filename, cover in (
+                (disabled, "Images/cover.png"), (enabled, "Images/chapter-0001-001.png"),
+            ):
+                with ZipFile(filename) as epub:
+                    opf = etree.fromstring(epub.read("OEBPS/content.opf"))
+                    self.assertEqual(opf.xpath("string(//*[local-name()='description'])"), "Fallback summary")
+                    self.assertEqual(opf.xpath("string(//*[@properties='cover-image']/@href)"), cover)
 
 
 if __name__ == "__main__":

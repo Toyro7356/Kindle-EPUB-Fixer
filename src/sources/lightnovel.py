@@ -6,11 +6,12 @@ import io
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 from urllib.error import HTTPError
 from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from unicodedata import normalize
 
 import lxml.html
 from PIL import Image
@@ -26,6 +27,19 @@ BASE_URL = "https://www.lightnovel.fun"
 HOSTS = {"www.lightnovel.fun", "lightnovel.fun"}
 AUTH_COOKIES = ("lk_security_key", "security_key", "lkSecurityKey", "pc_security_key")
 PAGE_SIZE = 50
+FRONT_MATTER_TITLE = re.compile(
+    r"^\s*[【〔［「\[]?\s*(?:第\s*[\d一二三四五六七八九十百〇零]+\s*卷[：:· -]*)?"
+    r"(?:卷[首头頭前初]|(?:翻[译譯]|[製制]作|出版|[图圖]源|[译譯]者|[扫掃][图圖]|[錄录]入|[书書]籍|作品|本卷)"
+    r"\s*(?:信息|[资資][讯訊]|[简簡]介|[说說]明|[资資]料|[职職]员表)|"
+    r"封面|[彩扉][页頁]|[简簡]介|翻[译譯]\s*(?:[+＋&／/、]|$))"
+)
+SUMMARY_LABEL = r"(?:(?:故事|[剧劇]情|[内內]容|作品|[本该該]卷)?[简簡]介|[内內]容提要|梗概|あらすじ|Synopsis|Summary)"
+SUMMARY_HEADING = re.compile(rf"^\s*[【〔［「\[]?\s*({SUMMARY_LABEL})\s*[】〕］」\]]?\s*(?:[:：]\s*(.*))?$", re.I)
+FRONT_MATTER_END = re.compile(
+    r"^(?:(?:本卷)?(?:[目章][录錄]|目次)|contents|table of contents|版[權权][聲声]明|"
+    r"(?:作者|[绘繪画畫]|插[画畫图圖]|[译譯]者|翻[譯译]|[图圖]源|下[載载])\s*[:：]|"
+    r"[-─━—_=＊*]{3,}|第[0-9一二三四五六七八九十百零〇]+[章节節話话](?:[\s:：.、]|$))", re.I
+)
 
 
 class _HttpsRedirectHandler(HTTPRedirectHandler):
@@ -126,6 +140,9 @@ class LightNovelVolume:
     title: str
     chapter_count: int
     cover_url: str
+    description: str = ""
+    first_chapter_title: str = ""
+    front_matter_detection: str = "unknown"
 
 
 @dataclass(frozen=True)
@@ -154,6 +171,7 @@ class _ChapterRef:
     title: str
     url: str
     is_volume: bool = False
+    is_first_in_volume: bool = False
 
 
 def _book_address(book_url: str) -> tuple[str, str]:
@@ -204,6 +222,56 @@ def _resource_links(data: dict, referer: str) -> tuple[tuple[str, str], ...]:
     return tuple((label, url) for url, label in links.items())
 
 
+def _chapter_markup(data: dict) -> str:
+    body = data.get("body_snapshot") or {}
+    markup = body.get("body_html") or ""
+    if markup.strip():
+        return markup
+    return "\n".join(f"<p>{escape(line)}</p>" for line in (body.get("body_text") or "").splitlines() if line.strip())
+
+
+def _volume_summary(wrapper: lxml.html.HtmlElement, title: str) -> list[str]:
+    def text_parts(node):
+        if node.tag in {"div", "p", "li", "h1", "h2", "h3", "h4", "br", "hr"}:
+            yield "\n"
+        if node.tag == "hr":
+            yield "---"
+        if node.text and isinstance(node.tag, str):
+            yield node.text
+        for child in node:
+            yield from text_parts(child)
+            if child.tail:
+                yield child.tail
+        if node.tag in {"div", "p", "li", "h1", "h2", "h3", "h4", "hr"}:
+            yield "\n"
+
+    summary: list[str] = []
+    in_summary = bool(re.fullmatch(SUMMARY_LABEL, title.strip(), re.I))
+    for raw_line in "".join(text_parts(wrapper)).splitlines():
+        line = " ".join(raw_line.split())
+        if not line:
+            continue
+        heading = SUMMARY_HEADING.fullmatch(line)
+        if heading and not summary:
+            in_summary = True
+            if heading[2]:
+                summary.append(heading[2])
+            continue
+        if in_summary:
+            if heading or FRONT_MATTER_END.match(line):
+                break
+            summary.append(line)
+    return summary
+
+
+def _front_matter_detection(title: str, summary: list[str] | None = None) -> str:
+    if FRONT_MATTER_TITLE.match(normalize("NFKC", title)):
+        return "title"
+    if summary is None:
+        return "unknown"
+    return "summary" if summary else "none"
+
+
 class LightNovelSource:
     source_id = "lightnovel"
     display_name = "轻之国度"
@@ -227,6 +295,7 @@ class LightNovelSource:
                 str(entry.get("title") or entry.get("origin_title") or f"卷 {index}"),
                 int(entry.get("chapter_count") or 0),
                 str(entry.get("cover_url") or entry.get("cover") or ""),
+                str(entry.get("summary") or entry.get("description") or entry.get("intro") or "").strip(),
             )
             for index, entry in enumerate(entries, 1)
         ]
@@ -243,7 +312,8 @@ class LightNovelSource:
         details = self._book_details(book_id, url)
         volumes = self.list_volumes(url)
         if not _is_epub_resource(details):
-            return volumes, None
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                return list(pool.map(lambda volume: self._inspect_front_matter(book_id, url, volume), volumes)), None
 
         def inspect_volume(volume: LightNovelVolume) -> list[LightNovelResourcePost]:
             posts = []
@@ -266,12 +336,43 @@ class LightNovelSource:
             posts = [post for group in pool.map(inspect_volume, volumes) for post in group]
         return volumes, posts
 
+    def _inspect_front_matter(self, book_id: str, url: str, volume: LightNovelVolume) -> LightNovelVolume:
+        try:
+            data = self.client.read_api(
+                "get-volume-chapters", referer=url, timeout=12, book_id=book_id, volume_id=volume.id,
+                page=1, pageSize=1, page_size=1,
+            )
+            entries = data.get("list") or []
+            if not entries:
+                return volume
+            chapter = self._chapter_ref(book_id, volume.id, entries[0], first=True)
+            volume = replace(volume, first_chapter_title=chapter.title)
+            if _front_matter_detection(chapter.title) == "title":
+                return replace(volume, front_matter_detection="title")
+            if _is_locked(entries[0]):
+                return volume
+            chapter_data = self._chapter_details(book_id, chapter, timeout=12)
+            if _is_locked(chapter_data):
+                return volume
+            markup = _chapter_markup(chapter_data)
+            if not markup:
+                return volume
+            wrapper = lxml.html.fragment_fromstring(markup, create_parent="div")
+            detection = _front_matter_detection(chapter.title, _volume_summary(wrapper, chapter.title))
+            return replace(volume, front_matter_detection=detection)
+        except (OSError, RuntimeError, ValueError, lxml.etree.LxmlError) as error:
+            self.log(f"无法检查「{volume.title}」的第一章：{error}")
+            return volume
+
     def _selected_chapters(self, book_id: str, url: str, volumes: list[LightNovelVolume],
                            options: NovelReadOptions, split: bool) -> list[list[_ChapterRef]]:
         unknown = set(options.volume_ids) - {volume.id for volume in volumes}
         if unknown:
             raise ValueError("找不到所选卷，请重新读取卷目录：" + "、".join(sorted(unknown)))
         selected = [volume for volume in volumes if not options.volume_ids or volume.id in options.volume_ids]
+        unknown_overrides = options.front_matter_overrides.keys() - {volume.id for volume in selected}
+        if unknown_overrides:
+            raise ValueError("卷首设置包含未选择的卷：" + "、".join(sorted(unknown_overrides)))
         refs_by_volume = {}
         for volume in selected:
             refs_by_volume[volume.id] = [chapter for chapter, _ in self._volume_chapters(book_id, url, volume.id)]
@@ -400,6 +501,8 @@ class LightNovelSource:
         def fetch(chapter: _ChapterRef, timeout: float) -> tuple[str, dict]:
             return "", self._chapter_details(book_id, chapter, timeout=timeout)
 
+        volume_details: dict[str, tuple[NovelAsset | None, list[str]]] = {}
+
         def prepare(_markup: str, data: dict, chapter: _ChapterRef, index: int, assets: list[NovelAsset]):
             if _is_locked(data):
                 if not self.client.security_key:
@@ -410,31 +513,46 @@ class LightNovelSource:
                 if requirement == "brave":
                     raise RuntimeError(f"「{chapter.title}」限勇者账户阅读，请在原站确认权限。")
                 raise RuntimeError(f"「{chapter.title}」的访问受限，请在原站确认阅读权限。")
-            body = data.get("body_snapshot") or {}
-            markup = body.get("body_html")
-            if not markup or not markup.strip():
-                plain = body.get("body_text") or ""
-                markup = "\n".join(f"<p>{escape(line)}</p>" for line in plain.splitlines() if line.strip())
+            markup = _chapter_markup(data)
             if not markup:
                 raise RuntimeError(f"轻之国度没有返回「{chapter.title}」的正文。")
             wrapper = lxml.html.fragment_fromstring(markup, create_parent="div")
             for node in wrapper.xpath(".//script|.//style|.//iframe|.//form|.//object|.//embed|.//link"):
                 node.drop_tree()
+            override = options.front_matter_overrides.get(chapter.volume_id)
+            summary = _volume_summary(wrapper, chapter.title) if chapter.is_first_in_volume and override is not False else []
+            is_front_matter = chapter.is_first_in_volume and (
+                override if override is not None else _front_matter_detection(chapter.title, summary) in ("title", "summary")
+            )
+            cover = None
+            portrait_cover = None
+            explicit_cover = None
             for image_index, node in enumerate(wrapper.xpath(".//img"), 1):
                 src = _image_source(node)
                 asset = self._load_image(src, f"chapter-{index:04d}-{image_index:03d}", chapter.url) if src else None
                 if asset is None:
                     node.drop_tree()
                     continue
+                if is_front_matter:
+                    cover = cover or asset
+                    if re.search(r"封面|表紙|\bcover\b", " ".join(node.get(attr, "") for attr in ("alt", "title", "class")), re.I):
+                        explicit_cover = explicit_cover or asset
+                    if portrait_cover is None:
+                        with Image.open(io.BytesIO(asset.data)) as image:
+                            if image.height > image.width:
+                                portrait_cover = asset
                 assets.append(asset)
                 node.set("src", f"asset:{asset.id}")
                 for attr in ("srcset", "data-srcset", "data-src", "data-original", "data-lazy-src"):
                     node.attrib.pop(attr, None)
+            if is_front_matter:
+                volume_details[chapter.volume_id] = (explicit_cover or portrait_cover or cover, summary)
             return _inner_html(wrapper), ()
 
         books = []
         groups = [[volume] for volume in selected] if split else [selected]
         for group, refs in zip(groups, selected_groups, strict=True):
+            volume_details.clear()
             assets: list[NovelAsset] = []
             chapters = read_novel_chapters(refs, assets, fetch, prepare, self.log, options)
             if len(chapters) != len(refs):
@@ -463,9 +581,33 @@ class LightNovelSource:
                     title = f"{title} ({volume.id})"
             elif len(selected) != len(volumes):
                 identifier = f"{url}#volumes-" + "-".join(item.id for item in group)
-            cover = (get_cover(volume.cover_url) if volume else None) or get_cover(book_cover_url)
+            exported_volumes = {ref.volume_id for ref in refs}
+            included = [item for item in group if item.id in exported_volumes]
+            first_volume = included[0]
+            first_cover, _ = volume_details.get(first_volume.id, (None, []))
+            cover = first_cover or get_cover(first_volume.cover_url) or get_cover(book_cover_url)
+
+            descriptions: list[str] = []
+            intro_parts: list[str] = []
+            for item in included:
+                _, summary = volume_details.get(item.id, (None, []))
+                summary = summary or item.description.splitlines()
+                if not summary:
+                    continue
+                if len(included) > 1:
+                    descriptions.append(item.title)
+                    intro_parts.append(f"<h2>{escape(item.title)}</h2>")
+                descriptions.append("\n".join(summary))
+                intro_parts.extend(f"<p>{escape(line)}</p>" for line in summary if line.strip())
+
+            if not descriptions:
+                description = metadata["description"]
+                intro_parts.extend(f"<p>{escape(line)}</p>" for line in description.splitlines() if line.strip())
+            else:
+                description = "\n\n".join(descriptions)
             books.append(NovelBook(
-                **{**metadata, "title": title}, source_url=url, identifier=identifier,
+                **{**metadata, "title": title, "description": description, "intro_html": "\n".join(intro_parts)},
+                source_url=url, identifier=identifier,
                 cover=cover, assets=assets, chapters=chapters,
             ))
         return books
@@ -476,12 +618,17 @@ class LightNovelSource:
     def _volume_chapters(self, book_id: str, url: str, volume_id: str) -> list[tuple[_ChapterRef, dict]]:
         entries = self.client.catalog("get-volume-chapters", referer=url, book_id=book_id, volume_id=volume_id)
         return [
-            (_ChapterRef(
-                str(entry["chapter_id"]), volume_id, str(entry["title"]),
-                f"{BASE_URL}/cn/reader/{book_id}/{entry['chapter_id']}",
-            ), entry)
-            for entry in entries
+            (self._chapter_ref(book_id, volume_id, entry, first=index == 0), entry)
+            for index, entry in enumerate(entries)
         ]
+
+    @staticmethod
+    def _chapter_ref(book_id: str, volume_id: str, entry: dict, *, first: bool) -> _ChapterRef:
+        chapter_id = str(entry["chapter_id"])
+        return _ChapterRef(
+            chapter_id, volume_id, str(entry["title"]),
+            f"{BASE_URL}/cn/reader/{book_id}/{chapter_id}", is_first_in_volume=first,
+        )
 
     def _chapter_details(self, book_id: str, chapter: _ChapterRef, *, timeout: float) -> dict:
         return self.client.read_api(
