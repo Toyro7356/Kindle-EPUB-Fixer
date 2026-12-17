@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 import lxml.etree as etree
-from PIL import Image
+from .image_codec import image_size
 
 from .constants import NS_OPF, NS_XHTML
 from .epub_io import opf_dir
@@ -81,8 +81,7 @@ def _detect_resolution_from_images(opf_path: str) -> Optional[Tuple[int, int]]:
         if not fp.exists():
             continue
         try:
-            with Image.open(str(fp)) as img:
-                resolutions.append(img.size)
+            resolutions.append(image_size(fp))
         except Exception:
             continue
     return _dominant_resolution(resolutions)

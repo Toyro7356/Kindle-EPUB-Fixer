@@ -5,7 +5,7 @@ from typing import Dict
 from urllib.parse import quote, unquote
 
 import lxml.etree as etree
-from PIL import Image
+from .image_codec import convert_webp
 
 from .constants import NS_OPF
 from .epub_io import opf_dir
@@ -35,32 +35,16 @@ def _reference_variants(path: str) -> set[str]:
 
 def convert_webp_images(opf_path: str) -> Dict[str, str]:
     base_dir = Path(opf_dir(opf_path))
-    webp_files = list(base_dir.rglob("*.webp"))
+    webp_files = [path for path in base_dir.rglob("*") if path.suffix.lower() == ".webp" and path.is_file()]
     if not webp_files:
         return {}
 
     mapping: Dict[str, str] = {}
     for webp_path in webp_files:
-        with Image.open(webp_path) as img:
-            has_alpha = img.mode in ("RGBA", "LA") or (
-                img.mode == "P" and "transparency" in img.info
-            )
-            ext = ".png" if has_alpha else ".jpg"
-            new_path = webp_path.with_suffix(ext)
-            stem = webp_path.stem
-            counter = 1
-            while new_path.exists() and new_path != webp_path:
-                new_path = webp_path.with_name(f"{stem}_{counter}{ext}")
-                counter += 1
-
-            if ext == ".jpg":
-                img.convert("RGB").save(new_path, "JPEG", quality=95)
-            else:
-                img.save(new_path, "PNG")
-
-            old_rel = _relative_to_base(webp_path, base_dir)
-            webp_path.unlink()
-            mapping[old_rel] = _relative_to_base(new_path, base_dir)
+        new_path = convert_webp(webp_path)
+        old_rel = _relative_to_base(webp_path, base_dir)
+        webp_path.unlink()
+        mapping[old_rel] = _relative_to_base(new_path, base_dir)
     return mapping
 
 

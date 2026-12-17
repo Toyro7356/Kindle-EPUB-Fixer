@@ -1,0 +1,153 @@
+package com.toyro7356.kindleepubfixer
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.Build
+import androidx.core.content.FileProvider
+import androidx.core.graphics.createBitmap
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import com.toyro7356.kindleepubfixer.engine.BookEngine
+import com.toyro7356.kindleepubfixer.engine.BookImages
+import com.toyro7356.kindleepubfixer.engine.MobileCallbacks
+import com.toyro7356.kindleepubfixer.storage.BookStorage
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class EngineDeviceTest {
+    private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val storage by lazy { BookStorage(context) }
+
+    @Test fun embeddedEngineRepairsBookAndPublishesReadableContentUri() {
+        val library = (context.applicationContext as FixerApplication).library
+        repeat(200) {
+            if (!library.state.value.loaded) Thread.sleep(10)
+        }
+        val messages = mutableListOf<String>()
+        storage.prepareFonts(library.state.value.options)
+        storage.work { folder ->
+            val source = File(folder, "original.epub")
+            ZipOutputStream(source.outputStream()).use { archive ->
+                fun write(name: String, text: String) {
+                    archive.putNextEntry(ZipEntry(name))
+                    archive.write(text.toByteArray())
+                    archive.closeEntry()
+                }
+                write("META-INF/container.xml",
+                    """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                    <rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                    </container>""")
+                write("OPS/book.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+                    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>安卓样书</dc:title>
+                    <dc:language>zh-CN</dc:language><dc:identifier id="id">fixture</dc:identifier></metadata>
+                    <manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="image" href="image.webp" media-type="image/webp"/></manifest>
+                    <spine><itemref idref="a"/></spine></package>""")
+                write("OPS/a.xhtml", """<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章</title></head>
+                    <body><p>测试内容。</p><img src="image.webp" alt="插图"/></body></html>""")
+                write("mimetype", "broken")
+                archive.putNextEntry(ZipEntry("OPS/image.webp"))
+                archive.write(webp())
+                archive.closeEntry()
+            }
+            val original = source.readBytes()
+            val callbacks = MobileCallbacks(AtomicBoolean(false)) { messages += it }
+            val engine = BookEngine(context)
+            val request = JSONObject().put("operation", "repair").put("input", source.path).put("fonts", storage.fonts.path)
+            val result = engine.execute(request, folder, callbacks)
+            assertArrayEquals(original, source.readBytes())
+            val repaired = folder.resolve(result.getJSONArray("outputs").getString(0))
+            ZipFile(repaired).use { archive ->
+                val first = archive.entries().nextElement()
+                assertEquals("mimetype", first.name)
+                assertEquals(ZipEntry.STORED, first.method)
+                assertNull(archive.getEntry("OPS/image.webp"))
+                assertTrue(archive.getEntry("OPS/image.png") != null || archive.getEntry("OPS/image.jpg") != null)
+                val chapter = archive.getInputStream(archive.getEntry("OPS/a.xhtml")).bufferedReader().use { it.readText() }
+                assertFalse(chapter.contains("image.webp"))
+                assertTrue(chapter.contains("测试内容"))
+            }
+            val book = storage.publish(repaired, "示例.epub", "device test", messages)
+            try {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", book.file, book.name)
+                assertEquals("content", uri.scheme)
+                val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                assertArrayEquals(book.file.readBytes(), bytes)
+                assertThrows(IllegalArgumentException::class.java) {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", source)
+                }
+            } finally {
+                requireNotNull(book.file.parentFile).deleteRecursively()
+            }
+        }
+    }
+
+    @Test fun novelMarkupWithEmojiAndSupplementaryKanjiUsesUtf8() {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(context))
+        val parser = Python.getInstance().getModule("src.novel_html")
+        val title = "书馆 📚 𠮷野"
+        val doc = parser.callAttr("document", "<html><body><h2>$title</h2></body></html>")
+        assertEquals(title, doc.callAttr("xpath", "string(//h2)").toString())
+        val paragraph = parser.callAttr("fragment", "<p>$title</p><p>第二段</p>")
+        assertEquals(title + "第二段", paragraph.callAttr("text_content").toString())
+    }
+
+    @Test fun imageCodecAndBundledFontAreAvailable() {
+        val image = webp()
+        assertEquals("webp", BookImages.verifiedFormat(image))
+        assertArrayEquals(intArrayOf(32, 42), BookImages.dimensions(image))
+        assertEquals("jpeg", BookImages.verifiedFormat(BookImages.firstFrameJpeg(image)))
+        storage.work { folder ->
+            val sample = folder.resolve("font.ttf")
+            context.assets.open("fonts/common/ZhuqueFangsong-Regular.ttf").use { input ->
+                sample.outputStream().use { input.copyTo(it) }
+            }
+            val result = BookEngine(context).execute(
+                JSONObject().put("operation", "font").put("path", sample.path), folder,
+                MobileCallbacks(AtomicBoolean(false)) {},
+            )
+            assertTrue(result.getString("name").isNotBlank())
+        }
+    }
+
+    @Test fun paymentPayloadNeverReusesEditedSelection() {
+        val quote = Quote(2, 5, 10, true, false)
+        val state = ConversionState(
+            source = Source.LIGHT, input = "879", volumes = setOf("9"), overrides = mapOf("9" to true, "2" to false),
+            quote = quote, start = "1", end = "3",
+        )
+        assertFalse(state.payload("convert").has("approval"))
+        assertEquals(1, state.payload("convert").getJSONObject("overrides").length())
+        assertEquals(5, state.payload("convert", quote).getJSONObject("approval").getInt("total_cost"))
+        assertThrows(IllegalArgumentException::class.java) { state.copy(quote = null).payload("convert", quote) }
+        assertThrows(IllegalArgumentException::class.java) {
+            state.copy(resources = setOf("8")).payload("unlock", quote)
+        }
+    }
+
+    private fun webp(): ByteArray {
+        val bitmap = createBitmap(32, 42)
+        bitmap.eraseColor(Color.CYAN)
+        val buffer = ByteArrayOutputStream()
+        if (Build.VERSION.SDK_INT >= 30) {
+            check(bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, buffer))
+        } else {
+            @Suppress("DEPRECATION")
+            check(bitmap.compress(Bitmap.CompressFormat.WEBP, 100, buffer))
+        }
+        bitmap.recycle()
+        return buffer.toByteArray()
+    }
+}

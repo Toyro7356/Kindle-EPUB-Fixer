@@ -10,11 +10,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TitleBar x:Name="AppTitleBar" Title="Kindle EPUB Fixer">
-            <TitleBar.IconSource>
-                <FontIconSource Glyph="&#xE82D;" />
-            </TitleBar.IconSource>
-        </TitleBar>
+        <TitleBar x:Name="AppTitleBar" Title="Kindle EPUB Fixer" />
 
         <NavigationView
             x:Name="RootNav"

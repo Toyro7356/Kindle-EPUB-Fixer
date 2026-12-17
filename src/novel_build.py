@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
@@ -118,9 +119,13 @@ def read_novel_chapters(
     results: dict[int, tuple[TChapter, str, TPage]] = {}
     skipped: set[int] = set()
 
-    jobs = [ChapterJob(index, chapter) for index, chapter in enumerate(chapters, start=1)]
-    pending_normal: list[ChapterJob[TChapter]] = list(jobs)
-    pending_slow: list[ChapterJob[TChapter]] = []
+    novel_chapters: list[NovelChapter] = []
+    next_to_prepare = 1
+    normal_workers = max(1, read_options.chapter_workers)
+    slow_workers = max(1, read_options.slow_chapter_workers)
+    prefetch = 2 * (normal_workers + slow_workers)
+    pending_normal = deque(ChapterJob(index, chapter) for index, chapter in enumerate(chapters, start=1))
+    pending_slow: deque[ChapterJob[TChapter]] = deque()
     normal_attempts: dict[int, int] = {}
     slow_attempts: dict[int, int] = {}
 
@@ -135,13 +140,13 @@ def read_novel_chapters(
     def submit_pending(
         executor: ThreadPoolExecutor,
         futures: dict[Future, tuple[ChapterJob[TChapter], int, bool]],
-        queue: list[ChapterJob[TChapter]],
+        queue: deque[ChapterJob[TChapter]],
         attempts: dict[int, int],
         limit: int,
         is_slow: bool,
     ) -> None:
-        while queue and len(futures) < limit:
-            job = queue.pop(0)
+        while queue and len(futures) < limit and queue[0].index < next_to_prepare + prefetch:
+            job = queue.popleft()
             attempt = attempts.get(job.index, 0) + 1
             attempts[job.index] = attempt
             lane = "slow" if is_slow else "normal"
@@ -164,14 +169,32 @@ def read_novel_chapters(
         queue = pending_slow if failure.is_slow else pending_normal
         if attempts.get(job.index, failure.attempt) <= read_options.chapter_retries:
             log(f"[Warning] Chapter failed, retrying: {job.chapter.title}: {failure.error}")
-            queue.append(job)
+            queue.appendleft(job)
             return
 
         log(f"[Warning] Chapter skipped after retries: {job.chapter.title}: {failure.error}")
         skipped.add(job.index)
 
-    normal_workers = max(1, read_options.chapter_workers)
-    slow_workers = max(1, read_options.slow_chapter_workers)
+    def prepare_ready() -> None:
+        nonlocal next_to_prepare
+        while next_to_prepare in results or next_to_prepare in skipped:
+            index = next_to_prepare
+            next_to_prepare += 1
+            normal_attempts.pop(index, None)
+            slow_attempts.pop(index, None)
+            if index in skipped:
+                skipped.remove(index)
+                continue
+            entry, raw_html, page_doc = results.pop(index)
+            log(f"Preparing chapter {index}/{len(chapters)}: {entry.title}")
+            content_html, head_css = prepare_chapter(raw_html, page_doc, entry, index, assets)
+            novel_chapters.append(NovelChapter(
+                title=entry.title,
+                content_html=content_html,
+                source_url=entry.url,
+                head_css=head_css,
+            ))
+
     with ThreadPoolExecutor(max_workers=normal_workers) as normal_executor, ThreadPoolExecutor(max_workers=slow_workers) as slow_executor:
         normal_futures: dict[Future, tuple[ChapterJob[TChapter], int, bool]] = {}
         slow_futures: dict[Future, tuple[ChapterJob[TChapter], int, bool]] = {}
@@ -186,9 +209,6 @@ def read_novel_chapters(
             submit_pending(slow_executor, slow_futures, pending_slow, slow_attempts, slow_workers, True)
 
             active = set(normal_futures) | set(slow_futures)
-            if not active:
-                continue
-
             done, _ = wait(active, return_when=FIRST_COMPLETED)
             for future in done:
                 normal_futures.pop(future, None)
@@ -199,24 +219,7 @@ def read_novel_chapters(
                     continue
                 results[result.job.index] = (result.job.chapter, result.raw_html, result.page_doc)
 
-    novel_chapters: list[NovelChapter] = []
-    for chapter_index in range(1, len(chapters) + 1):
-        if chapter_index in skipped:
-            continue
-        if chapter_index not in results:
-            continue
-        entry, raw_html, page_doc = results[chapter_index]
-        log(f"Preparing chapter {chapter_index}/{len(chapters)}: {entry.title}")
-        content_html, head_css = prepare_chapter(raw_html, page_doc, entry, chapter_index, assets)
-        novel_chapters.append(
-            NovelChapter(
-                title=entry.title,
-                content_html=content_html,
-                source_url=entry.url,
-                is_volume=False,
-                head_css=head_css,
-            )
-        )
+            prepare_ready()
 
     if not novel_chapters:
         raise RuntimeError("No chapters were fetched successfully")
@@ -265,20 +268,4 @@ def build_novel_epubs(
         output_dir=options.output_dir,
         validate_output=options.validate_output,
     )
-    if not options.split_volumes:
-        return [converter.convert(books[0], conversion)]
-
-    outputs: list[str] = []
-    used_paths: set[str] = set()
-    for book in books:
-        path = converter.resolve_output_path(book, conversion)
-        candidate = path
-        index = 2
-        while str(candidate).casefold() in used_paths:
-            candidate = path.with_name(f"{path.stem} ({index}){path.suffix}")
-            index += 1
-        used_paths.add(str(candidate).casefold())
-        outputs.append(converter.convert(book, EpubConversionOptions(
-            output_path=str(candidate), validate_output=conversion.validate_output,
-        )))
-    return outputs
+    return [converter.convert(book, conversion) for book in books]

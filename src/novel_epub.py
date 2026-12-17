@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html as html_lib
 import io
+import ntpath
 import os
 import posixpath
 import re
@@ -14,14 +15,15 @@ import uuid
 import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from itertools import count
 from pathlib import Path
 from typing import Optional
 
 import lxml.etree as etree
-import lxml.html as lxml_html
-from PIL import Image
+from .image_codec import first_frame_jpeg, is_animated_gif
 
 from .epub_validator import validate_epub
+from .novel_html import fragment
 from .novel_source import NovelAsset, NovelBook, NovelChapter
 from .utils import LogCallback, _default_log
 
@@ -42,7 +44,25 @@ class _NavEntry:
 
 def _safe_filename(value: str, default: str = "book") -> str:
     sanitized = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", value).strip(" .")
-    return sanitized[:120] or default
+    name = sanitized[:120].rstrip(" .") or default
+    return f"_{name}" if ntpath.isreserved(name) else name
+
+
+def _numbered_epub(path: Path, number: int) -> Path:
+    suffix = ".epub" if number == 1 else f" ({number}).epub"
+    if os.name == "nt":
+        prefix = str(path.absolute().parent / suffix)
+        room = (259 - len(prefix.encode("utf-16-le")) // 2) * 2
+        encoding = "utf-16-le"
+    else:
+        room = 255 - len(suffix)
+        encoding = "utf-8"
+    stem = path.stem.encode(encoding)[:max(0, room)].decode(encoding, errors="ignore").rstrip(" .")
+    if not stem:
+        raise ValueError("输出目录过长，请选择更短的路径")
+    if ntpath.isreserved(stem):
+        stem = "_" + stem[1:]
+    return path.with_name(stem + suffix)
 
 
 def _slug(value: str, default: str = "item") -> str:
@@ -139,29 +159,17 @@ def _normalise_image_asset(asset: NovelAsset) -> NovelAsset:
     needs_conversion = asset.media_type == "image/webp" or suffix == ".webp"
     if not needs_conversion and (asset.media_type == "image/gif" or suffix == ".gif"):
         try:
-            with Image.open(io.BytesIO(asset.data)) as image:
-                needs_conversion = bool(getattr(image, "is_animated", False)) or getattr(image, "n_frames", 1) > 1
+            needs_conversion = is_animated_gif(asset.data)
         except Exception:
             needs_conversion = False
     if not needs_conversion:
         return asset
 
-    with Image.open(io.BytesIO(asset.data)) as image:
-        try:
-            image.seek(0)
-        except EOFError:
-            pass
-        frame = image.convert("RGBA")
-        converted = Image.new("RGB", frame.size, "white")
-        converted.paste(frame, mask=frame.getchannel("A"))
-        output = io.BytesIO()
-        converted.save(output, "JPEG", quality=92)
-
     stem = Path(asset.filename).stem or asset.id
     return NovelAsset(
         id=asset.id,
         filename=f"{stem}.jpg",
-        data=output.getvalue(),
+        data=first_frame_jpeg(asset.data),
         media_type="image/jpeg",
     )
 
@@ -193,7 +201,25 @@ class KindleNovelEpubConverter:
         with _temporary_work_dir() as temp_dir:
             root = temp_dir / "epub"
             self._write_epub_tree(book, root)
-            self._zip_epub(root, output_path)
+            explicit = options.output_path and Path(options.output_path) == output_path
+            if explicit:
+                self._zip_epub(root, output_path)
+            else:
+                # Reserve the actual destination atomically, including other batches.
+                for number in count(1):
+                    candidate = _numbered_epub(output_path, number)
+                    try:
+                        stream = candidate.open("xb")
+                    except FileExistsError:
+                        continue
+                    try:
+                        with stream:
+                            self._zip_epub(root, stream)
+                    except BaseException:
+                        candidate.unlink(missing_ok=True)
+                        raise
+                    output_path = candidate
+                    break
 
         if options.validate_output:
             issues = validate_epub(str(output_path), "novel")
@@ -380,7 +406,7 @@ class KindleNovelEpubConverter:
         return "  <style type=\"text/css\">\n" + "\n".join(css_parts) + "\n  </style>"
 
     def _normalise_body_html(self, body_html: str, owner_href: str, assets: dict[str, str]) -> str:
-        wrapper = lxml_html.fragment_fromstring(f"<div>{body_html or '<p></p>'}</div>", create_parent=False)
+        wrapper = fragment(body_html or "<p></p>")
         for bad in wrapper.xpath(".//script|.//style|.//iframe|.//form"):
             parent = bad.getparent()
             if parent is not None:
@@ -534,7 +560,7 @@ class KindleNovelEpubConverter:
             ]
         path.write_text("\n".join(metadata + manifest + spine + guide + ["</package>"]), encoding="utf-8")
 
-    def _zip_epub(self, root: Path, epub_path: Path) -> None:
+    def _zip_epub(self, root: Path, epub_path: Path | io.BufferedWriter) -> None:
         with zipfile.ZipFile(epub_path, "w") as zf:
             zf.write(root / "mimetype", "mimetype", compress_type=zipfile.ZIP_STORED)
             for path in sorted(root.rglob("*")):

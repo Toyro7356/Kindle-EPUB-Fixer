@@ -8,6 +8,7 @@ import os
 import shutil
 import tempfile
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -113,7 +114,7 @@ def _apply_safe_repairs(
     if fix_language_tags(opf_path):
         log("Updated language metadata from book content")
 
-    cover_fixed = fix_cover_image_references(opf_path)
+    cover_fixed = fix_cover_image_references(opf_path, Path(temp_dir).resolve())
     if cover_fixed:
         log(f"Fixed broken cover image references in {cover_fixed} documents")
 
@@ -220,10 +221,13 @@ def process_files(
     profile: Optional[BookProfile] = None,
     font_scan: Optional[FontScanResult] = None,
     content_analysis: Optional[ContentAnalysis] = None,
+    strict_package: bool = False,
 ) -> str:
     try:
         opf_path = find_opf(temp_dir)
     except FileNotFoundError as exc:
+        if strict_package:
+            raise ValueError("EPUB 缺少容器或 OPF 书籍清单") from exc
         log(f"[Warning] Unable to locate OPF: {exc}")
         return "unknown"
 
@@ -272,15 +276,20 @@ def process_epub(
     output_path: Optional[str] = None,
     log: LogCallback = _default_log,
     imported_fonts: Optional[Dict[str, Union[str, ImportedFontSpec]]] = None,
+    *,
+    strict_package: bool = False,
+    check_active: Callable[[], None] | None = None,
 ) -> str:
     epub_path = os.path.abspath(epub_path)
     resolved_output_path = resolve_output_path(epub_path, output_path)
 
     with _temporary_work_dir() as temp_dir:
-        unpack_epub(epub_path, temp_dir)
-        book_type = process_files(temp_dir, log, imported_fonts)
-        repack_epub(temp_dir, resolved_output_path)
+        unpack_epub(epub_path, temp_dir, check_active)
+        book_type = process_files(temp_dir, log, imported_fonts, strict_package=strict_package)
+        repack_epub(temp_dir, resolved_output_path, check_active)
 
+    if check_active:
+        check_active()
     try:
         issues = validate_epub(resolved_output_path, book_type)
         if issues:

@@ -1,0 +1,2 @@
+-keep class com.toyro7356.kindleepubfixer.engine.MobileCallbacks { public *; }
+-keep class com.toyro7356.kindleepubfixer.engine.BookImages { public *; }

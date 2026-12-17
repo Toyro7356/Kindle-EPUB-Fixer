@@ -67,6 +67,34 @@ class SelectReadableChaptersTests(unittest.TestCase):
 
 
 class ReadNovelChaptersTests(unittest.TestCase):
+    def test_long_books_prepare_in_order_with_bounded_prefetch_and_retries(self) -> None:
+        chapters = [Chapter(str(index)) for index in range(1, 301)]
+        prepared = []
+        attempts = {}
+        ahead = []
+
+        def fetch(chapter, timeout):
+            index = int(chapter.title)
+            ahead.append(index - len(prepared))
+            attempts[index] = attempts.get(index, 0) + 1
+            if index % 10 == 1 and attempts[index] == 1:
+                raise TimeoutError()
+            if index % 10 in (1, 2) and attempts[index] <= 2:
+                raise RuntimeError("retry")
+            return chapter.title, index
+
+        def prepare(raw_html, page, chapter, index, assets):
+            prepared.append(page)
+            return raw_html, ()
+
+        result = read_novel_chapters(
+            chapters, [], fetch, prepare, lambda line: None,
+            NovelReadOptions(chapter_workers=2, slow_chapter_workers=1, chapter_retries=2),
+        )
+        self.assertEqual(prepared, list(range(1, 301)))
+        self.assertEqual([chapter.title for chapter in result], [chapter.title for chapter in chapters])
+        self.assertLessEqual(max(ahead), 6)
+
     def test_builds_novel_chapters_with_progress_logs(self) -> None:
         chapters = [Chapter("one", url="https://example.test/one"), Chapter("two", url="https://example.test/two")]
         assets: list[NovelAsset] = []

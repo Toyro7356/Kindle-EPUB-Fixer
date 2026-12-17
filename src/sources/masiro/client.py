@@ -13,12 +13,15 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
-from urllib.request import Request, build_opener
 
 import lxml.etree as etree
-import lxml.html as lxml_html
+
+from ...novel_html import document
+
+from ..transport import DownloadBudget, source_opener, source_request
 
 
+HOSTS = {"masiro.me", "www.masiro.me", "masi.ro", "www.masi.ro"}
 MASIRO_BASE_URL = "https://masiro.me"
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -75,7 +78,8 @@ class MasiroClient:
         self.timeout = timeout
         self.throttle_seconds = throttle_seconds
         self.rate_limit_callback = rate_limit_callback
-        self._opener = build_opener()
+        self._opener = source_opener()
+        self._budget = DownloadBudget()
         self._last_request = 0.0
         self._blocked_until = 0.0
         self._throttle_lock = threading.Lock()
@@ -85,7 +89,7 @@ class MasiroClient:
             return ""
         return urljoin(self.base_url + "/", url)
 
-    def get_bytes(self, url: str, *, referer: str = "", timeout: float | None = None, retries: int = 2) -> bytes:
+    def get_bytes(self, url: str, *, referer: str = "", timeout: float | None = None, retries: int = 2, document: bool = False) -> bytes:
         absolute = self.absolute_url(url)
         request_url = _quote_request_url(absolute)
         request_timeout = timeout or self.timeout
@@ -96,8 +100,6 @@ class MasiroClient:
         }
         if referer:
             headers["Referer"] = _quote_request_url(self.absolute_url(referer))
-        if self.cookie:
-            headers["Cookie"] = self.cookie
 
         last_error: Exception | None = None
         transport_attempt = 0
@@ -105,10 +107,9 @@ class MasiroClient:
         while True:
             self._wait_for_request_slot()
 
-            request = Request(request_url, headers=headers)
+            request = source_request(request_url, headers, HOSTS, self.cookie, document=document)
             try:
-                with self._opener.open(request, timeout=request_timeout) as response:
-                    return response.read()
+                return self._budget.fetch(self._opener, request, request_timeout)
             except HTTPError as exc:
                 try:
                     if exc.code == 403:
@@ -139,7 +140,7 @@ class MasiroClient:
         raise RuntimeError(f"Masiro request failed: {absolute}: {last_error}") from last_error
 
     def get_text(self, url: str, *, referer: str = "", timeout: float | None = None, retries: int = 2) -> str:
-        data = self.get_bytes(url, referer=referer, timeout=timeout, retries=retries)
+        data = self.get_bytes(url, referer=referer, timeout=timeout, retries=retries, document=True)
         for encoding in ("utf-8", "utf-8-sig", "gb18030"):
             try:
                 return data.decode(encoding)
@@ -148,7 +149,7 @@ class MasiroClient:
         return data.decode("utf-8", errors="replace")
 
     def get_document(self, url: str, *, referer: str = "", timeout: float | None = None, retries: int = 2) -> etree._Element:
-        return lxml_html.fromstring(self.get_text(url, referer=referer, timeout=timeout, retries=retries))
+        return document(self.get_text(url, referer=referer, timeout=timeout, retries=retries))
 
     def post_form_json(
         self,
@@ -171,19 +172,14 @@ class MasiroClient:
         }
         if referer:
             headers["Referer"] = _quote_request_url(self.absolute_url(referer))
-        if self.cookie:
-            headers["Cookie"] = self.cookie
 
         self._wait_for_request_slot()
-        request = Request(
-            _quote_request_url(absolute),
+        request = source_request(
+            _quote_request_url(absolute), headers, HOSTS, self.cookie,
             data=urlencode(data).encode("utf-8"),
-            headers=headers,
-            method="POST",
         )
         try:
-            with self._opener.open(request, timeout=timeout or self.timeout) as response:
-                payload = response.read().decode("utf-8", errors="replace")
+            payload = self._budget.fetch(self._opener, request, timeout or self.timeout).decode("utf-8", errors="replace")
         except HTTPError as exc:
             try:
                 if exc.code == 429:
@@ -195,7 +191,7 @@ class MasiroClient:
                 raise RuntimeError(f"Masiro purchase failed: HTTP {exc.code}") from exc
             finally:
                 exc.close()
-        except (URLError, ssl.SSLError, http.client.RemoteDisconnected, ConnectionError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             raise RuntimeError(f"Masiro purchase result is unknown: {exc}") from exc
 
         try:

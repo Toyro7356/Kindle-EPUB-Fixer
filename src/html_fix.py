@@ -6,7 +6,7 @@ from pathlib import Path
 import lxml.etree as etree
 
 from .constants import NS_OPF, NS_XHTML
-from .epub_io import opf_dir
+from .epub_io import book_path, opf_dir
 from .text_io import read_text_file, write_text_file
 from .utils import write_xhtml_doc
 
@@ -180,7 +180,7 @@ def clean_html_meta(opf_path: str) -> None:
             write_xhtml_doc(doc, file_path)
 
 
-def fix_cover_image_references(opf_path: str) -> int:
+def fix_cover_image_references(opf_path: str, root: Path) -> int:
     base_dir = Path(opf_dir(opf_path))
     tree = etree.parse(opf_path)
     manifest = tree.getroot().find(f"{{{NS_OPF}}}manifest")
@@ -227,7 +227,10 @@ def fix_cover_image_references(opf_path: str) -> int:
             src = img.get("src") or ""
             if not src:
                 continue
-            target = (file_path.parent / src.replace("/", os.sep)).resolve()
+            try:
+                target = book_path(root, file_path.parent.resolve(), src)
+            except ValueError:
+                continue  # Never probe an external image on the local filesystem.
             if target.exists():
                 continue
             relative_cover = os.path.relpath((base_dir / cover_href.replace("/", os.sep)).resolve(), file_path.parent.resolve())

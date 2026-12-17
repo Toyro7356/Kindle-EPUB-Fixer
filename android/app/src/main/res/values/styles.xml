@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.KindleEpubFixer" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+    <style name="Theme.KindleEpubFixer.Launch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/window_background</item>
+        <item name="postSplashScreenTheme">@style/Theme.KindleEpubFixer</item>
+    </style>
+</resources>

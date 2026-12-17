@@ -24,6 +24,10 @@ The installer embeds:
 - App assets and runtime files.
 - 应用资源和运行时文件。
 
+从 3.0.0-beta1 起，安装器、主程序和快捷方式使用同一套 16 至 256 像素的图标。应用窗口在浅色与深色主题之间切换时更新图标。Windows 资源管理器和已固定的快捷方式由系统缓存，可能稍后才刷新。详见[图标说明](../android/art/README.md)。
+
+The window follows the app theme. Windows shell shortcuts use the embedded multi-resolution icon.
+
 ## Behavior / 行为
 
 - Per-user installer, defaulting to `%LocalAppData%\Programs\Kindle EPUB Fixer`.
@@ -57,6 +61,8 @@ dist\KindleEpubFixer.Setup.exe /install /quiet /dir "C:\Path\Kindle EPUB Fixer" 
 ```
 
 ## Release / 发布
+
+GitHub Actions 生成 Windows 安装包。Android 签名在本机完成，按 [Android 发布说明](../android/README.md) 核验证书后，将版本化 APK 和 SHA-256 文件上传到同一预发布。
 
 Signed tags trigger GitHub Actions. Tags with a hyphen, such as `v2.1.0-beta2`, are published as prereleases. Stable tags, such as `v2.1.0`, are published as normal releases.
 

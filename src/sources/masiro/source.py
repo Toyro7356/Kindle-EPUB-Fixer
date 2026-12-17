@@ -11,7 +11,7 @@ import lxml.etree as etree
 from ...novel_build import NovelBuildOptions, build_novel_epub, read_novel_chapters, select_readable_chapters
 from ...novel_source import NovelAsset, NovelBook, NovelReadOptions, NovelSearchResult
 from ...utils import LogCallback, _default_log
-from .assets import guess_image_type
+from ..transport import image_type
 from .chapter_processor import MasiroChapterProcessor
 from .client import MASIRO_BASE_URL, MasiroClient, _read_cookie
 from .models import MasiroBookInfo, MasiroBuildOptions, MasiroChapterRef, MasiroPurchasePlan
@@ -217,10 +217,10 @@ class MasiroReader:
             return None
         try:
             data = self.client.get_bytes(info.cover_url, referer=info.url)
+            suffix, media_type = image_type(data)
         except Exception as exc:
             self.log(f"[Warning] Cover download failed: {exc}")
             return None
-        suffix, media_type = guess_image_type(info.cover_url, data)
         return NovelAsset(id="cover", filename=f"cover{suffix}", data=data, media_type=media_type)
 
     def _prepare_chapter_content(

@@ -6,6 +6,26 @@ All notable changes are documented here.
 
 ## [Unreleased]
 
+## [3.0.0-beta1] - 2026-12-17
+
+### Android
+
+- 首次提供 Android 8.0 及以上的 64 位安装包，支持 arm64-v8a、x86_64 和 16 KB 内存页。使用系统文件选择器或分享菜单批量导入 EPUB，在设备上执行智能修复或仅修复容器。
+- 新增可搜索书架、结果另存和分享、字体导入与替换、任务取消和中断恢复。支持 ESJZone、Masiro 和轻之国度转制，付费内容需先核价再确认。
+- 使用 Material 3 手机和平板布局，支持深色模式、动态配色、自适应分层图标和 Android 13 及以上的主题图标。
+- The first Android build supports local EPUB repair, a searchable bookshelf, font management, web novel conversion and sharing on 64-bit phones and tablets.
+
+### Windows 与共享引擎 / Windows and shared engine
+
+- Android、Windows 与项目主页统一采用「夏日来信」。Windows 安装程序、应用、快捷方式使用多尺寸图标，窗口图标随主题切换。
+- 加强 EPUB 解包路径和体积检查，限制外部资源访问，清理转制内容中的活动脚本。长书名会为扩展名和重名编号预留空间，自动命名的导出不会覆盖已有文件。
+- Updated Windows icons and theme handling. Added archive and resource checks, sanitized converted chapters and prevented collisions between long export names.
+
+### 升级提示 / Upgrade
+
+- 已安装 Android 调试版的用户请先另存书架文件，再卸载调试版并安装签名 APK。卸载会删除应用私有数据。Windows 可直接覆盖更新。
+- Export your books before uninstalling an Android debug build. Windows supports an in-place update.
+
 ## [2.3.0] - 2026-12-10
 
 ### 轻之国度转制 / LightNovel.fun conversion

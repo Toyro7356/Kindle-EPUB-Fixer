@@ -18,6 +18,8 @@ def build() -> None:
         "--console",
         "--name",
         "KindleEpubFixer.Backend",
+        "--icon",
+        os.path.join(project_root, "native", "KindleEpubFixer.WinUI", "Assets", "app.ico"),
         "--specpath",
         os.path.join(project_root, "build"),
         "main_backend.py",

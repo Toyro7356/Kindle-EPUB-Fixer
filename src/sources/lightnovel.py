@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -10,17 +9,18 @@ from dataclasses import dataclass, replace
 from html import escape
 from urllib.error import HTTPError
 from urllib.parse import unquote, urljoin, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 from unicodedata import normalize
 
 import lxml.html
-from PIL import Image
+from ..image_codec import image_size
 
 from ..novel_build import read_novel_chapters, select_readable_chapters
+from ..novel_html import fragment
 from ..novel_source import NovelAsset, NovelBook, NovelChapter, NovelReadOptions
 from ..utils import LogCallback
 from .esjzone.assets import _decode_data_image, _image_source
 from .esjzone.html_utils import _inner_html
+from .transport import DownloadBudget, image_type, source_opener, source_request
 
 
 BASE_URL = "https://www.lightnovel.fun"
@@ -42,13 +42,6 @@ FRONT_MATTER_END = re.compile(
 )
 
 
-class _HttpsRedirectHandler(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if req.data is not None or urlsplit(newurl).scheme != "https":
-            raise RuntimeError("轻之国度请求返回了意外的重定向。")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 class LightNovelClient:
     def __init__(self, cookie: str = "", user_agent: str = "") -> None:
         cookie = re.sub(r"[\r\n\t\ufeff\u200b]", "", cookie).strip().removeprefix("Cookie:")
@@ -56,12 +49,10 @@ class LightNovelClient:
         cookies = dict(part.split("=", 1) for part in self.cookie.split("; ") if part)
         self.security_key = next((unquote(cookies[name]) for name in AUTH_COOKIES if cookies.get(name)), "")
         self.user_agent = user_agent or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/138.0 Safari/537.36"
-        self._opener = build_opener(_HttpsRedirectHandler)
+        self._opener = source_opener()
+        self._budget = DownloadBudget()
 
     def request(self, url: str, *, referer: str = "", timeout: float = 20, payload: dict | None = None) -> bytes:
-        parts = urlsplit(url)
-        if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
-            raise ValueError("轻之国度资源需要使用 HTTPS 地址。")
         headers = {"User-Agent": self.user_agent, "Accept-Language": "zh-CN,zh;q=0.9"}
         if referer:
             headers["Referer"] = referer
@@ -69,12 +60,9 @@ class LightNovelClient:
         if payload is not None:
             body = json.dumps(payload).encode("utf-8")
             headers.update({"Content-Type": "application/json", "Accept": "application/json", "Origin": BASE_URL})
-        request = Request(url, body, headers)
-        if self.cookie and parts.netloc in HOSTS:
-            request.add_unredirected_header("Cookie", self.cookie)
+        request = source_request(url, headers, HOSTS, self.cookie, body)
         try:
-            with self._opener.open(request, timeout=timeout) as response:
-                return response.read()
+            return self._budget.fetch(self._opener, request, timeout)
         except HTTPError as exc:
             with exc:
                 if exc.code in (401, 403):
@@ -212,7 +200,7 @@ def _resource_links(data: dict, referer: str) -> tuple[tuple[str, str], ...]:
     markup = (data.get("body_snapshot") or {}).get("body_html")
     if not markup:
         return ()
-    doc = lxml.html.fragment_fromstring(markup, create_parent="div")
+    doc = fragment(markup)
     links = {}
     for link in doc.xpath(".//a[@href]"):
         url = urljoin(referer, link.get("href").strip())
@@ -357,7 +345,7 @@ class LightNovelSource:
             markup = _chapter_markup(chapter_data)
             if not markup:
                 return volume
-            wrapper = lxml.html.fragment_fromstring(markup, create_parent="div")
+            wrapper = fragment(markup)
             detection = _front_matter_detection(chapter.title, _volume_summary(wrapper, chapter.title))
             return replace(volume, front_matter_detection=detection)
         except (OSError, RuntimeError, ValueError, lxml.etree.LxmlError) as error:
@@ -516,7 +504,7 @@ class LightNovelSource:
             markup = _chapter_markup(data)
             if not markup:
                 raise RuntimeError(f"轻之国度没有返回「{chapter.title}」的正文。")
-            wrapper = lxml.html.fragment_fromstring(markup, create_parent="div")
+            wrapper = fragment(markup)
             for node in wrapper.xpath(".//script|.//style|.//iframe|.//form|.//object|.//embed|.//link"):
                 node.drop_tree()
             override = options.front_matter_overrides.get(chapter.volume_id)
@@ -538,9 +526,9 @@ class LightNovelSource:
                     if re.search(r"封面|表紙|\bcover\b", " ".join(node.get(attr, "") for attr in ("alt", "title", "class")), re.I):
                         explicit_cover = explicit_cover or asset
                     if portrait_cover is None:
-                        with Image.open(io.BytesIO(asset.data)) as image:
-                            if image.height > image.width:
-                                portrait_cover = asset
+                        width, height = image_size(asset.data)
+                        if height > width:
+                            portrait_cover = asset
                 assets.append(asset)
                 node.set("src", f"asset:{asset.id}")
                 for attr in ("srcset", "data-srcset", "data-src", "data-original", "data-lazy-src"):
@@ -659,13 +647,7 @@ class LightNovelSource:
                 data, _, _ = _decode_data_image(source) or (b"", "", "")
             else:
                 data = self.client.request(urljoin(referer, source), referer=referer)
-            with Image.open(io.BytesIO(data)) as image:
-                image_format = image.format
-                image.verify()
-            suffix, media_type = {
-                "JPEG": (".jpg", "image/jpeg"), "PNG": (".png", "image/png"),
-                "GIF": (".gif", "image/gif"), "WEBP": (".webp", "image/webp"),
-            }[image_format]
+            suffix, media_type = image_type(data)
         except (OSError, KeyError, ValueError, RuntimeError, SyntaxError) as exc:
             self.log(f"[Warning] Image download failed: {urlsplit(source).hostname or 'inline'} ({type(exc).__name__})")
             return None

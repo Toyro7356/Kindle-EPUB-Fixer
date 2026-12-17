@@ -5,12 +5,13 @@ from __future__ import annotations
 from urllib.parse import urljoin
 
 import lxml.etree as etree
-import lxml.html as lxml_html
 
 from ...esjzone_font import chapter_font_css, extract_esjzone_font, rewrite_chapter_font_family
+from ...novel_html import fragment
 from ...novel_source import NovelAsset
 from ...utils import LogCallback
-from .assets import _decode_data_image, _guess_image_type, _image_source
+from ..transport import image_type
+from .assets import _decode_data_image, _image_source
 from .client import EsjzoneClient
 from .html_utils import _inner_html, _normalise_blank_blocks
 
@@ -29,7 +30,7 @@ class EsjzoneChapterProcessor:
         chapter_index: int,
         assets: list[NovelAsset],
     ) -> tuple[str, tuple[str, ...]]:
-        wrapper = lxml_html.fragment_fromstring(f"<div>{raw_html}</div>", create_parent=False)
+        wrapper = fragment(raw_html)
         self._remove_unsafe_nodes(wrapper)
 
         head_css = self._apply_scrambled_font(wrapper, page_doc, assets)
@@ -92,13 +93,13 @@ class EsjzoneChapterProcessor:
                 image_url = self.client.absolute_url(urljoin(chapter_url, src))
                 try:
                     data = self.client.get_bytes(image_url, referer=chapter_url)
+                    suffix, media_type = image_type(data)
                 except Exception as exc:
                     self.log(f"[Warning] Image download failed: {image_url}: {exc}")
                     parent = img.getparent()
                     if parent is not None:
                         parent.remove(img)
                     continue
-                suffix, media_type = _guess_image_type(image_url, data)
             image_counter += 1
             asset_id = f"chapter-{chapter_index:04d}-{image_counter:03d}"
             assets.append(

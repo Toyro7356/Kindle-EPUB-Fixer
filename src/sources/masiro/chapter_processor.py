@@ -6,11 +6,12 @@ import re
 from urllib.parse import urljoin
 
 import lxml.etree as etree
-import lxml.html as lxml_html
 
+from ...novel_html import fragment
 from ...novel_source import NovelAsset
 from ...utils import LogCallback
-from .assets import decode_data_image, guess_image_type, image_source
+from ..transport import image_type
+from .assets import decode_data_image, image_source
 from .client import MasiroClient
 from .parser import _inner_html, _text
 
@@ -29,7 +30,7 @@ class MasiroChapterProcessor:
         assets: list[NovelAsset],
     ) -> tuple[str, tuple[str, ...]]:
         del page_doc
-        wrapper = lxml_html.fragment_fromstring(f"<div>{raw_html}</div>", create_parent=False)
+        wrapper = fragment(raw_html)
         self._remove_unsafe_nodes(wrapper)
         self._collect_images(wrapper, chapter_url, chapter_index, assets)
         self._normalise_blank_blocks(wrapper)
@@ -73,13 +74,13 @@ class MasiroChapterProcessor:
                 image_url = self.client.absolute_url(urljoin(chapter_url, src))
                 try:
                     data = self.client.get_bytes(image_url, referer=chapter_url)
+                    suffix, media_type = image_type(data)
                 except Exception as exc:
                     self.log(f"[Warning] Image download failed: {image_url}: {exc}")
                     parent = img.getparent()
                     if parent is not None:
                         parent.remove(img)
                     continue
-                suffix, media_type = guess_image_type(image_url, data)
             image_counter += 1
             asset_id = f"chapter-{chapter_index:04d}-{image_counter:03d}"
             assets.append(

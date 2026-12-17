@@ -17,7 +17,7 @@ from fontTools.ttLib import TTCollection, TTFont
 import lxml.etree as etree
 
 from .constants import NS_OPF, NS_XHTML
-from .epub_io import find_opf, opf_dir
+from .epub_io import book_path, find_opf, opf_dir
 from .opf_metadata import get_effective_book_language
 from .text_io import read_text_file, write_text_file
 from .utils import LogCallback, _default_log, write_xhtml_doc
@@ -532,15 +532,12 @@ def _resolve_font_asset_path(
     if src_url.startswith(("http://", "https://", "data:")):
         return None
     src_url = unquote(src_url.split("#", 1)[0])
-    if src_url.startswith("/"):
-        resolved = (base_dir / src_url.lstrip("/")).resolve()
-    else:
-        resolved = (owner_path.parent / src_url).resolve()
     try:
-        resolved.relative_to(base_dir.resolve())
+        if src_url.startswith("/") and not src_url.startswith("//"):
+            return book_path(base_dir, base_dir, src_url[1:])
+        return book_path(base_dir, owner_path.parent, src_url)
     except ValueError:
         return None
-    return resolved
 
 
 def _collect_css_scan(

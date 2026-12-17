@@ -26,14 +26,21 @@ public sealed partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
         ApplyTheme();
 
-        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
-        if (File.Exists(iconPath))
-        {
-            AppWindow.SetIcon(iconPath);
-        }
-
+        RootLayout.ActualThemeChanged += (_, _) => UpdateIcon();
+        UpdateIcon();
         RootLayout.Loaded += SetInitialWindowSize;
         RootNav.SelectedItem = HomeItem;
+    }
+
+    private void UpdateIcon()
+    {
+        var name = RootLayout.ActualTheme == ElementTheme.Dark ? "app-dark" : "app";
+        var asset = Path.Combine(AppContext.BaseDirectory, "Assets", name);
+        AppWindow.SetIcon(asset + ".ico");
+        AppTitleBar.IconSource = new ImageIconSource
+        {
+            ImageSource = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(asset + ".png")),
+        };
     }
 
     private void SetInitialWindowSize(object sender, RoutedEventArgs e)

@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import base64
 import re
-from pathlib import Path
-from urllib.parse import unquote, unquote_to_bytes, urlparse
+from urllib.parse import unquote_to_bytes
 
 import lxml.etree as etree
 
@@ -41,28 +40,3 @@ def image_source(img: etree._Element) -> str:
         if candidates:
             return candidates[-1].split()[0]
     return ""
-
-
-def guess_image_type(url: str, data: bytes) -> tuple[str, str]:
-    parsed_suffix = Path(unquote(urlparse(url).path)).suffix.lower()
-    if parsed_suffix == ".jpeg":
-        return ".jpg", "image/jpeg"
-    if parsed_suffix in {".jpg", ".png", ".gif", ".svg", ".webp"}:
-        return parsed_suffix, {
-            ".jpg": "image/jpeg",
-            ".png": "image/png",
-            ".gif": "image/gif",
-            ".svg": "image/svg+xml",
-            ".webp": "image/webp",
-        }[parsed_suffix]
-    if data.startswith(b"\xff\xd8"):
-        return ".jpg", "image/jpeg"
-    if data.startswith(b"\x89PNG"):
-        return ".png", "image/png"
-    if data.startswith(b"GIF"):
-        return ".gif", "image/gif"
-    if data[:20].lstrip().startswith(b"<svg"):
-        return ".svg", "image/svg+xml"
-    if data.startswith(b"RIFF") and b"WEBP" in data[:16]:
-        return ".webp", "image/webp"
-    return ".jpg", "image/jpeg"

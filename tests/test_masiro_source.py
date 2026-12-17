@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from io import BytesIO
 from urllib.error import HTTPError
 
 import lxml.html as lxml_html
@@ -25,20 +26,6 @@ class DummyClient:
 
     def get_bytes(self, url: str, *, referer: str = "") -> bytes:
         raise AssertionError(f"Unexpected network request: {url}")
-
-
-class FakeResponse:
-    def __init__(self, data: bytes) -> None:
-        self.data = data
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, traceback) -> None:
-        return None
-
-    def read(self) -> bytes:
-        return self.data
 
 
 class FakeOpener:
@@ -260,7 +247,7 @@ class MasiroParserTests(unittest.TestCase):
 
 class MasiroClientTests(unittest.TestCase):
     def test_get_retries_rate_limits_after_shared_cooldown(self) -> None:
-        opener = FakeOpener([_rate_limit_error(), _rate_limit_error(), FakeResponse(b"ok")])
+        opener = FakeOpener([_rate_limit_error(), _rate_limit_error(), BytesIO(b"ok")])
         client = MasiroClient(throttle_seconds=0)
         client._opener = opener  # type: ignore[attr-defined]
 

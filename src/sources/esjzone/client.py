@@ -11,14 +11,16 @@ from pathlib import Path
 from typing import Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
-from urllib.request import Request, build_opener
 
 import lxml.etree as etree
-import lxml.html as lxml_html
 
+from ...novel_html import document
+
+from ..transport import DownloadBudget, source_opener, source_request
 from .html_utils import _text
 
 
+HOSTS = {"esjzone.cc", "www.esjzone.cc", "esjzone.one", "www.esjzone.one"}
 ESJZONE_BASE_URL = "https://www.esjzone.cc"
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -60,7 +62,8 @@ class EsjzoneClient:
         self.cookie = _clean_cookie_header(cookie)
         self.timeout = timeout
         self.throttle_seconds = throttle_seconds
-        self._opener = build_opener()
+        self._opener = source_opener()
+        self._budget = DownloadBudget()
         self._last_request = 0.0
         self._throttle_lock = threading.Lock()
 
@@ -69,7 +72,7 @@ class EsjzoneClient:
             return ""
         return urljoin(self.base_url + "/", url)
 
-    def get_bytes(self, url: str, *, referer: str = "", timeout: float | None = None, retries: int = 2) -> bytes:
+    def get_bytes(self, url: str, *, referer: str = "", timeout: float | None = None, retries: int = 2, document: bool = False) -> bytes:
         absolute = self.absolute_url(url)
         request_url = _quote_request_url(absolute)
         request_timeout = timeout or self.timeout
@@ -80,8 +83,6 @@ class EsjzoneClient:
         }
         if referer:
             headers["Referer"] = _quote_request_url(self.absolute_url(referer))
-        if self.cookie:
-            headers["Cookie"] = self.cookie
 
         last_error: Exception | None = None
         for attempt in range(max(0, retries) + 1):
@@ -92,10 +93,9 @@ class EsjzoneClient:
                     time.sleep(self.throttle_seconds - elapsed)
                 self._last_request = time.monotonic()
 
-            request = Request(request_url, headers=headers)
+            request = source_request(request_url, headers, HOSTS, self.cookie, document=document)
             try:
-                with self._opener.open(request, timeout=request_timeout) as response:
-                    return response.read()
+                return self._budget.fetch(self._opener, request, request_timeout)
             except HTTPError as exc:
                 raise RuntimeError(f"ESJZone request failed: HTTP {exc.code} {absolute}") from exc
             except (URLError, ssl.SSLError, http.client.RemoteDisconnected, ConnectionError) as exc:
@@ -108,7 +108,7 @@ class EsjzoneClient:
         raise RuntimeError(f"ESJZone request failed: {absolute}: {last_error}") from last_error
 
     def get_text(self, url: str, *, referer: str = "", timeout: float | None = None, retries: int = 2) -> str:
-        data = self.get_bytes(url, referer=referer, timeout=timeout, retries=retries)
+        data = self.get_bytes(url, referer=referer, timeout=timeout, retries=retries, document=True)
         for encoding in ("utf-8", "utf-8-sig", "big5", "gb18030"):
             try:
                 return data.decode(encoding)
@@ -117,7 +117,7 @@ class EsjzoneClient:
         return data.decode("utf-8", errors="replace")
 
     def get_document(self, url: str, *, referer: str = "", timeout: float | None = None, retries: int = 2) -> etree._Element:
-        return lxml_html.fromstring(self.get_text(url, referer=referer, timeout=timeout, retries=retries))
+        return document(self.get_text(url, referer=referer, timeout=timeout, retries=retries))
 
     def is_logged_in(self) -> bool:
         doc = self.get_document("/my/profile.html")

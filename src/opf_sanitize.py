@@ -1,12 +1,11 @@
 import os
-import posixpath
 from pathlib import Path
 from urllib.parse import unquote
 
 import lxml.etree as etree
 
 from .constants import NS_OPF
-from .epub_io import opf_dir
+from .epub_io import book_path, opf_dir
 from .opf_metadata import get_effective_book_language
 
 
@@ -31,11 +30,10 @@ def remove_stale_encryption_xml(temp_dir: str) -> bool:
     if not references:
         return False
 
-    temp_root = Path(temp_dir)
+    temp_root = Path(temp_dir).resolve()
     missing_references = []
     for uri in references:
-        normalized = posixpath.normpath(unquote(uri).replace("\\", "/")).lstrip("/")
-        if not (temp_root / normalized.replace("/", os.sep)).exists():
+        if not book_path(temp_root, temp_root, unquote(uri)).exists():
             missing_references.append(uri)
 
     if len(missing_references) != len(references):

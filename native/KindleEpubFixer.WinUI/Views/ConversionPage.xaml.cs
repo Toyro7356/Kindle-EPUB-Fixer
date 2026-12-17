@@ -740,7 +740,7 @@ public sealed partial class ConversionPage : UserControl
     private static bool IsSupportedSourceUrl(string value, SourceConfig source)
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var url)
-            || url.Scheme is not ("https" or "http")
+            || url.Scheme != "https" || !url.IsDefaultPort || url.UserInfo.Length != 0
             || !source.Hosts.Contains(url.Host, StringComparer.OrdinalIgnoreCase))
         {
             return false;
@@ -749,7 +749,7 @@ public sealed partial class ConversionPage : UserControl
         return source.SourceId switch
         {
             "masiro" => url.AbsolutePath.Equals("/admin/novelView", StringComparison.OrdinalIgnoreCase) && url.Query.Length > 1,
-            "lightnovel" => url.IsDefaultPort && url.UserInfo.Length == 0 && Regex.IsMatch(url.AbsolutePath, @"^/(?:cn/)?book/[0-9]+/?$"),
+            "lightnovel" => Regex.IsMatch(url.AbsolutePath, @"^/(?:cn/)?book/[0-9]+/?$"),
             _ => url.AbsolutePath.StartsWith("/detail/", StringComparison.OrdinalIgnoreCase),
         };
     }

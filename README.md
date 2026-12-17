@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="android/art/reader-dark.png">
+  <img src="android/art/reader-light.png" alt="Kindle EPUB Fixer" width="112" height="112">
+</picture>
+
 # Kindle EPUB Fixer
 
 [![Python](https://img.shields.io/badge/python-3.15-blue.svg)](https://www.python.org/)
@@ -7,6 +12,19 @@
 Kindle EPUB Fixer 是面向 Kindle / Send to Kindle 的 EPUB 兼容性修复与网页小说转制工具。
 
 Kindle EPUB Fixer repairs EPUB files for Kindle and Send to Kindle, and can also turn supported web novel sources into Kindle-friendly EPUB files.
+
+## 3.0.0-beta1
+
+| 平台 / Platform | 安装包 / Download |
+| --- | --- |
+| Android 8.0+ · arm64-v8a / x86_64 | [签名 APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta1/KindleEpubFixer-3.0.0-beta1-Android.apk) |
+| Windows 10/11 · x64 | [Windows 安装程序](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta1/KindleEpubFixer-3.0.0-beta1-Setup.exe) |
+
+[Beta 更新日志 / Release notes](CHANGELOG.md) · [最新稳定版 / Latest stable](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/latest)
+
+从 Android 本机调试版迁移时，先把书架里的文件另存到应用外，再卸载旧包。公开版使用独立签名，无法直接覆盖调试版。
+
+If you installed a local debug build, export your books before uninstalling it. The public APK uses a separate signing certificate.
 
 ## 核心原则 / Principles
 
@@ -42,11 +60,17 @@ Kindle EPUB Fixer repairs EPUB files for Kindle and Send to Kindle, and can also
 
 ## 使用 / Usage
 
+### Android
+
+Android 8.0 及以上的 64 位设备可以在本机批量修复 EPUB，按章节或分卷转制网络小说，并通过系统文件选择器保存或分享。支持平板布局、深色模式、动态配色和五款可选桌面图标。详见 [Android 构建和使用说明](android/README.md)。
+
+The [Android app](android/README.md) supports local repair, web-novel conversion, a searchable bookshelf and sharing on 64-bit Android 8.0 or newer.
+
 ### Windows GUI
 
-下载 2.3.0 的 Windows x64 安装包并运行。 [下载 KindleEpubFixer-2.3.0-Setup.exe](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v2.3.0/KindleEpubFixer-2.3.0-Setup.exe)
+运行 Windows x64 安装程序，可覆盖更新。窗口和标题栏图标跟随应用主题，桌面快捷方式使用多尺寸彩色图标。
 
-Download and run the Windows x64 installer for 2.3.0. [Release notes](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v2.3.0)
+Run the x64 installer to install or update the app. The window icon follows the app theme.
 
 - 在「修复 EPUB」页添加或拖入文件，设置输出位置并开始修复。完成后可在文件详情查看日志并打开输出文件夹。
 - 在「转制」页选择书源，填入书籍地址和可选的章节范围。需要登录时可打开独立的网页登录窗口。
@@ -151,6 +175,8 @@ powershell -ExecutionPolicy Bypass -File tools\install_dotnet_sdk.ps1
 ## 文档 / Docs
 
 - [处理流程 / Processing flow](docs/PROCESS_FLOW.md)
+- [Android 构建、签名和使用 / Android](android/README.md)
+- [跨平台图标 / Icons](android/art/README.md)
 - [安装器 / Installer](docs/INSTALLER.md)
 - [GUI 架构 / GUI architecture](docs/GUI_REFACTOR_PLAN.md)
 - [字体库 / Font library](fonts/README.md)
@@ -158,18 +184,15 @@ powershell -ExecutionPolicy Bypass -File tools\install_dotnet_sdk.ps1
 
 ## 发布 / Release
 
-Beta 版本从 `beta` 分支打签名 tag，正式版从 `main` 分支打签名 tag。GitHub Actions 会构建安装包并发布到对应 release。
+Beta 版本从 `beta` 分支打签名标签，正式版从 `main` 分支打签名标签。GitHub Actions 构建 Windows 安装包。维护者在本机签名 Android APK，核对版本与证书后将 APK 和校验文件附加到同一个发行版。
 
-Beta releases are tagged from `beta`; stable releases are tagged from `main`. GitHub Actions builds the installer and publishes the matching release.
+Tag beta builds from `beta` and stable builds from `main`. Actions builds the Windows installer. Attach the locally signed Android APK and checksum to the same release.
 
 Release notes for both stable and beta builds include all changelog entries from the current version back to the previous stable release. For example, `v2.3.0` includes the entries for `2.3.0` and `2.3.0-beta1`.
 
 正式版与预发布版的说明均包含自上一个正式版以来的更新。例如 `v2.3.0` 包含 `2.3.0` 和 `2.3.0-beta1` 两段更新日志。
 
 ```bash
-git tag -s v2.3.0-beta1 -m "release: v2.3.0-beta1"
-git push origin beta v2.3.0-beta1
-
-git tag -s v2.3.0 -m "release: v2.3.0"
-git push origin main v2.3.0
+git tag -s v3.0.0-beta1 -m "release: v3.0.0-beta1"
+git push --atomic origin beta v3.0.0-beta1
 ```

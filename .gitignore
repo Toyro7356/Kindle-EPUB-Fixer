@@ -13,6 +13,14 @@ venv/
 
 # Build / Distribution
 build/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+*.keystore
+*.jks
+*.p12
+*.dpapi
+*.pfx
 dist/
 *.spec
 native/**/bin/

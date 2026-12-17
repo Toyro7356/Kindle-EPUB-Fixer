@@ -79,7 +79,11 @@ if (Test-Path $compiledViews) {
 }
 Copy-Item (Join-Path $root "dist\KindleEpubFixer.Backend.exe") $payloadRoot -Force
 Copy-Item (Join-Path $root "fonts") (Join-Path $payloadRoot "fonts") -Recurse -Force
-Copy-Item (Join-Path $root "native\KindleEpubFixer.WinUI\Assets") (Join-Path $payloadRoot "Assets") -Recurse -Force
+foreach ($asset in @("app.ico", "app-dark.ico", "app.png", "app-dark.png")) {
+    if (-not (Test-Path -LiteralPath (Join-Path $payloadRoot "Assets\$asset"))) {
+        throw "Published application icon missing: $asset"
+    }
+}
 foreach ($logName in @("home-crash.log", "winui-crash.log", "launcher-error.log")) {
     Remove-Item -LiteralPath (Join-Path $payloadRoot $logName) -ErrorAction SilentlyContinue
 }
@@ -100,7 +104,7 @@ $installerExe = Join-Path $root "dist\KindleEpubFixer.Setup.exe"
 $versionedInstallerExe = Join-Path $root "dist\KindleEpubFixer-$version-Setup.exe"
 Remove-Item -LiteralPath $installerExe -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $versionedInstallerExe -ErrorAction SilentlyContinue
-& $csc /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /win32icon:$launcherIcon /win32manifest:$installerManifest /resource:$payloadZip,KindleEpubFixer.Payload.zip /out:$installerExe $installerSource
+& $csc /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/win32icon:$launcherIcon" "/win32manifest:$installerManifest" "/resource:$payloadZip,KindleEpubFixer.Payload.zip" "/out:$installerExe" $installerSource
 if ($LASTEXITCODE -ne 0) {
     throw "Installer build failed with exit code $LASTEXITCODE"
 }

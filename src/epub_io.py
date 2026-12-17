@@ -1,10 +1,12 @@
+import ntpath
 import os
 import posixpath
 import re
 import shutil
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import lxml.etree as etree
 
@@ -12,15 +14,40 @@ from .constants import NSMAP
 from .text_io import read_text_file, write_text_file
 
 
+MAX_ENTRIES = 20_000
+MAX_ENTRY_BYTES = 256 * 1024**2
+MAX_BOOK_BYTES = 2 * 1024**3
+FREE_SPACE_RESERVE = 128 * 1024**2
+
+
+def book_path(root: Path, base: Path, reference: str) -> Path:
+    """Keep raw filesystem references and their URI-decoded forms in this book."""
+    root = root.resolve()
+    raw = reference.replace("\\", "/")
+    if os.sep != "\\" and raw != reference:
+        raise ValueError("EPUB 文件引用包含反斜杠")
+    for name in {raw, unquote(raw).replace("\\", "/")}:
+        if not name or name.startswith("/") or ":" in name or "\0" in name:
+            raise ValueError("EPUB 包含不安全的文件引用")
+        # Reject escapes before resolve() can touch an external directory or network share.
+        parts = list(base.relative_to(root).parts)
+        for part in name.split("/"):
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not parts:
+                    raise ValueError("EPUB 文件引用超出解压目录")
+                parts.pop()
+            elif ntpath.isreserved(part):
+                raise ValueError("EPUB 文件引用包含无效路径")
+            else:
+                parts.append(part)
+        if not (base / name).resolve().is_relative_to(root):
+            raise ValueError("EPUB 文件引用超出解压目录")
+    return (base / raw).resolve()
+
+
 _INVALID_ZIP_PATH_CHARS = re.compile(r'[<>:"\\|?*\x00-\x1f]')
-_RESERVED_WINDOWS_NAMES = {
-    "CON",
-    "PRN",
-    "AUX",
-    "NUL",
-    *(f"COM{i}" for i in range(1, 10)),
-    *(f"LPT{i}" for i in range(1, 10)),
-}
 _REFERENCE_TEXT_SUFFIXES = {
     ".css",
     ".html",
@@ -45,8 +72,7 @@ def _sanitize_zip_segment(segment: str) -> str:
     if not sanitized:
         sanitized = "_"
 
-    stem = sanitized.split(".", 1)[0]
-    if stem.upper() in _RESERVED_WINDOWS_NAMES:
+    if ntpath.isreserved(sanitized):
         sanitized = f"_{sanitized}"
     return sanitized
 
@@ -107,7 +133,7 @@ def _reference_variants(original: str) -> set[str]:
     return variants
 
 
-def _rewrite_mapped_references(temp_dir: str, mapping: dict[str, str]) -> None:
+def _rewrite_mapped_references(temp_dir: str, mapping: dict[str, str], remaining: int) -> None:
     changed_targets = {
         original: safe
         for original, safe in mapping.items()
@@ -141,23 +167,53 @@ def _rewrite_mapped_references(temp_dir: str, mapping: dict[str, str]) -> None:
 
         content = read_text_file(file_path)
         updated = content
+        limit = min(MAX_ENTRY_BYTES, file_path.stat().st_size + remaining)
         for old, new in sorted(replacements, key=lambda pair: len(pair[0]), reverse=True):
             if old != new:
+                if len(new) > len(old) and len(updated) + updated.count(old) * (len(new) - len(old)) > limit:
+                    raise ValueError("EPUB 引用重写后超出安全大小限制")
                 updated = updated.replace(old, new)
 
         if updated != content:
+            size = len(updated.encode("utf-8"))
+            if size > limit:
+                raise ValueError("EPUB 引用重写后超出安全大小限制")
+            remaining -= size - file_path.stat().st_size
             write_text_file(file_path, updated)
 
 
-def unpack_epub(epub_path: str, temp_dir: str) -> None:
+def unpack_epub(epub_path: str, temp_dir: str, check_active: Callable[[], None] | None = None) -> None:
     with zipfile.ZipFile(epub_path, "r") as zf:
         infos = zf.infolist()
+        temp_root = Path(temp_dir).resolve()
+        remaining = min(MAX_BOOK_BYTES, shutil.disk_usage(temp_root).free - FREE_SPACE_RESERVE)
+        if (len(infos) > MAX_ENTRIES or any(i.file_size > MAX_ENTRY_BYTES for i in infos)
+                or sum(i.file_size for i in infos) > remaining):
+            raise ValueError("EPUB 解压后超出安全限制或磁盘空间不足")
+        unique = {}
+        for info in infos:
+            name = info.filename.replace("\\", "/")
+            segments = [segment for segment in name.split("/") if segment not in (".", "")]
+            if not segments or segments[0] == "__MACOSX" or segments[-1] == ".DS_Store":
+                continue
+            unique.setdefault("/".join(segments), info)
+        infos = list(unique.values())
         mapping = _build_safe_name_mapping(infos)
-        temp_root = Path(temp_dir)
+        directories = set()
+        for name in mapping.values():
+            if name.count("/") > 64:
+                raise ValueError("EPUB 目录层级过深")
+            directories.update(Path(name).parents)
+            if len(directories) > MAX_ENTRIES:
+                raise ValueError("EPUB 目录数量超出安全限制")
 
         for info in infos:
+            if check_active:
+                check_active()
             original = info.filename.replace("\\", "/")
             safe_name = mapping[original]
+            if not safe_name.strip("/."):
+                continue
             target_path = temp_root / safe_name.replace("/", os.sep)
             if info.is_dir() or safe_name.endswith("/"):
                 target_path.mkdir(parents=True, exist_ok=True)
@@ -165,35 +221,60 @@ def unpack_epub(epub_path: str, temp_dir: str) -> None:
 
             target_path.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info) as source, target_path.open("wb") as target:
-                shutil.copyfileobj(source, target)
+                entry_remaining = MAX_ENTRY_BYTES
+                while chunk := source.read(64 * 1024):
+                    if check_active:
+                        check_active()
+                    remaining -= len(chunk)
+                    entry_remaining -= len(chunk)
+                    if min(remaining, entry_remaining) < 0:
+                        raise ValueError("EPUB 解压后超出安全限制")
+                    target.write(chunk)
 
-        _rewrite_mapped_references(temp_dir, mapping)
+        _rewrite_mapped_references(temp_dir, mapping, remaining)
 
 
-def repack_epub(temp_dir: str, output_path: str) -> None:
+def repack_epub(temp_dir: str, output_path: str, check_active: Callable[[], None] | None = None) -> None:
     with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        mimetype_path = Path(temp_dir) / "mimetype"
-        if mimetype_path.exists():
-            zf.write(str(mimetype_path), "mimetype", compress_type=zipfile.ZIP_STORED)
+        zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
         for root, dirs, files in os.walk(temp_dir):
             dirs[:] = [d for d in dirs if d != "__MACOSX"]
             for file in files:
                 abs_path = Path(root) / file
                 arcname = str(abs_path.relative_to(temp_dir)).replace(os.sep, "/")
-                if arcname == "mimetype":
+                if arcname == "mimetype" or file == ".DS_Store":
                     continue
-                zf.write(str(abs_path), arcname)
+                stored = abs_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".woff", ".woff2"}
+                compression = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+                if check_active is None:
+                    zf.write(str(abs_path), arcname, compress_type=compression)
+                    continue
+                check_active()
+                info = zipfile.ZipInfo.from_file(abs_path, arcname)
+                info.compress_type = compression
+                with abs_path.open("rb") as original, zf.open(info, "w") as target:
+                    while chunk := original.read(128 * 1024):
+                        check_active()
+                        target.write(chunk)
 
 
 def find_opf(temp_dir: str) -> str:
-    container_path = Path(temp_dir) / "META-INF" / "container.xml"
+    root = Path(temp_dir).resolve()
+    container_path = book_path(root, root, "META-INF/container.xml")
     if not container_path.exists():
         raise FileNotFoundError("META-INF/container.xml does not exist")
     tree = etree.parse(str(container_path))
     for rf in tree.xpath("//container:rootfiles/container:rootfile", namespaces=NSMAP):
         full_path = rf.get("full-path")
         if full_path:
-            return str(Path(temp_dir) / full_path.replace("/", os.sep))
+            package = book_path(root, root, full_path)
+            # The repair passes consume the same manifest, including nested manifests.
+            # Validate before analysis, recursive cleanup or any reference-based I/O.
+            for item in etree.parse(str(package)).xpath("//opf:item", namespaces=NSMAP):
+                href = item.get("href")  # Includes default attributes supplied by a DTD.
+                if href:
+                    book_path(root, package.parent, href)
+            return str(package)
     raise FileNotFoundError("No rootfile entry found in container.xml")
 
 
