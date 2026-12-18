@@ -54,8 +54,12 @@ class MainActivity : ComponentActivity() {
     private val incoming = MutableStateFlow<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        val deadline = android.os.SystemClock.uptimeMillis() + 600
+        splash.setKeepOnScreenCondition {
+            !app.library.state.value.loaded && android.os.SystemClock.uptimeMillis() < deadline
+        }
         enableEdgeToEdge()
         if (savedInstanceState == null) incoming.value = intent
         setContent {

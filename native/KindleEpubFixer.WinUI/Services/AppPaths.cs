@@ -40,6 +40,8 @@ public static class AppPaths
 
     public static string AppSettingsPath => Path.Combine(FontsDirectory, "app-settings.json");
 
+    public static string WindowPlacementPath => Path.Combine(UserDataDirectory, "window-placement.json");
+
     public static string FontSettingsPath => Path.Combine(FontsDirectory, "font-settings.json");
 
     public static string FontSearchPath

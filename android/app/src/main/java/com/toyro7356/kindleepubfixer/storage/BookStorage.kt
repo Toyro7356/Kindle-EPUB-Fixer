@@ -123,7 +123,9 @@ class BookStorage(private val context: Context) {
             options = Options(
                 portrait = Portrait.current(context),
                 theme = ThemeMode.entries.find { it.name == options.optString("theme") } ?: ThemeMode.SYSTEM,
-                dynamic = options.optBoolean("dynamic"),
+                // Older builds always wrote dynamic=false, even before any color choice.
+                dynamic = options.optBoolean("followSystemColor", true),
+                seedRgb = options.optInt("seedRgb", -1).takeIf { it in 0..0xFFFFFF } ?: Options().seedRgb,
                 mode = RepairMode.entries.find { it.name == options.optString("mode") } ?: RepairMode.FULL,
                 folder = options.optString("folder").ifEmpty { null },
                 folderName = options.optString("folderName"),
@@ -135,7 +137,8 @@ class BookStorage(private val context: Context) {
     fun save(state: LibraryState) {
         val options = state.options
         val data = JSONObject().apply {
-            put("options", JSONObject().put("theme", options.theme.name).put("dynamic", options.dynamic)
+            put("options", JSONObject().put("theme", options.theme.name)
+                .put("followSystemColor", options.dynamic).put("seedRgb", options.seedRgb)
                 .put("mode", options.mode.name).put("folder", options.folder).put("folderName", options.folderName)
                 .put("aliases", JSONObject(options.aliases)))
             put("queue", JSONArray(state.items.map {

@@ -13,7 +13,8 @@ enum class RepairMode(val title: String, val hint: String) {
 data class Options(
     val portrait: Portrait = Portrait.default,
     val theme: ThemeMode = ThemeMode.SYSTEM,
-    val dynamic: Boolean = false,
+    val dynamic: Boolean = true,
+    val seedRgb: Int = 0x006B5C,
     val mode: RepairMode = RepairMode.FULL,
     val folder: String? = null,
     val folderName: String = "",

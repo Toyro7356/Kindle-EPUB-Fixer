@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,10 +18,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -110,8 +115,48 @@ fun DetailRow(@DrawableRes icon: Int, title: String, summary: String, enabled: B
 
 @Composable
 fun Avatar(size: Dp, portrait: Portrait = LocalPortrait.current) {
-    Image(painterResource(if (LocalNightMode.current) portrait.dark else portrait.light), null,
-        Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer))
+    Crossfade(portrait, Modifier.size(size).clip(CircleShape), label = "应用图标") { style ->
+        val frame = Modifier.fillMaxSize()
+        if (style == Portrait.INK) {
+            InkPortrait(LocalNightMode.current, MaterialTheme.colorScheme, frame)
+        } else {
+            val image = if (LocalNightMode.current) R.drawable.reader_smile_dark else R.drawable.reader_smile_light
+            Image(painterResource(image), null, frame)
+        }
+    }
+}
+
+@Composable
+internal fun InkPortrait(dark: Boolean, colors: ColorScheme, modifier: Modifier = Modifier) {
+    val frame = modifier.clip(CircleShape)
+    if (dark) {
+        val ink = lerp(colors.surfaceContainerLowest, colors.onPrimary, 0.45f)
+        val tint = remember(colors.primary) { nightInkFilter(colors.primary) }
+        Image(painterResource(R.drawable.reader_ink_night), null, frame.background(ink), colorFilter = tint)
+    } else {
+        val paper = lerp(colors.surfaceContainerLowest, colors.primaryContainer, 0.32f)
+        Icon(painterResource(R.drawable.reader_ink), null, frame.background(paper),
+            tint = lerp(colors.primary, colors.onPrimaryContainer, 0.35f))
+    }
+}
+
+// Map the hair and cheek tones in the night mask to different shades of the theme.
+// Leave the alpha row untouched so fine strokes retain their original coverage.
+internal fun nightInkFilter(primary: Color): ColorFilter {
+    val hairAlpha = 173f
+    val cheekAlpha = 230f
+    val paper = lerp(primary, Color.White, 0.48f)
+    val matrix = ColorMatrix()
+    fun channel(row: Int, mid: Float, light: Float) {
+        val slope = (light - mid) * 255f / (cheekAlpha - hairAlpha)
+        matrix[row, row] = 0f
+        matrix[row, 3] = slope
+        matrix[row, 4] = mid * 255f - hairAlpha * slope
+    }
+    channel(0, primary.red, paper.red)
+    channel(1, primary.green, paper.green)
+    channel(2, primary.blue, paper.blue)
+    return ColorFilter.colorMatrix(matrix)
 }
 
 @Composable

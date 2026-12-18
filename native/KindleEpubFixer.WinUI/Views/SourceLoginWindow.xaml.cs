@@ -17,12 +17,16 @@ public sealed partial class SourceLoginWindow : Window
         InitializeComponent();
         Title = title;
         LayoutRoot.RequestedTheme = theme;
+        MainWindow.SetWindowIcon(AppWindow, theme);
         AppWindow.TitleBar.PreferredTheme = theme == ElementTheme.Dark ? TitleBarTheme.Dark : TitleBarTheme.Light;
         AlternateButton.Content = alternateAction;
         AlternateButton.Visibility = alternateAction is null ? Visibility.Collapsed : Visibility.Visible;
 
         var owner = parent.AppWindow;
-        var workArea = DisplayArea.GetFromWindowId(owner.Id, DisplayAreaFallback.Nearest).WorkArea;
+        var display = DisplayArea.GetFromWindowId(owner.Id, DisplayAreaFallback.Nearest);
+        var workArea = display.WorkArea;
+        workArea.X += display.OuterBounds.X;
+        workArea.Y += display.OuterBounds.Y;
         var scale = ((FrameworkElement)parent.Content).XamlRoot.RasterizationScale;
         int Scale(int value) => (int)Math.Round(value * scale);
         var margin = Scale(24);

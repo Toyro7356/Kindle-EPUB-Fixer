@@ -2,10 +2,11 @@ import os
 import re
 from html.entities import html5
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 import lxml.etree as etree
 
-from .constants import NS_OPF, NS_XHTML
+from .constants import NS_OPF, NS_SVG, NS_XHTML, NS_XLINK
 from .epub_io import book_path, opf_dir
 from .text_io import read_text_file, write_text_file
 from .utils import write_xhtml_doc
@@ -19,6 +20,8 @@ _XML_PREDEFINED_ENTITIES = {"amp", "lt", "gt", "apos", "quot"}
 
 
 def repair_common_markup_damage(content: str) -> str:
+    content = re.sub(r"^[^<>]{1,128}(?=<\?xml\s+version\s*=)", "", content, count=1)
+
     content = BROKEN_CLOSING_TAG_RE.sub(r"</\1>", content)
 
     def _replace_entity(match: re.Match[str]) -> str:
@@ -56,12 +59,12 @@ def fix_html_structure(opf_path: str) -> int:
         content = repair_common_markup_damage(content)
 
         content = content.lstrip()
-        if not content.startswith("<?xml"):
+        if not re.match(r"<\?xml\s", content):
             content = '<?xml version="1.0" encoding="UTF-8"?>\n' + content
 
         if "<!DOCTYPE" not in content.upper():
             content = re.sub(
-                r"<\?xml[^?]*\?>\s*",
+                r"<\?xml\s[^?]*\?>\s*",
                 lambda m: m.group(0).rstrip() + "\n<!DOCTYPE html>\n",
                 content,
                 count=1,
@@ -206,15 +209,21 @@ def fix_cover_image_references(opf_path: str, root: Path) -> int:
 
     if not cover_href:
         return 0
+    try:
+        cover_file = book_path(root, base_dir.resolve(), unquote(cover_href))
+    except ValueError:
+        return 0
+    if not cover_file.is_file():
+        return 0
 
     fixed = 0
     for item in manifest.findall(f"{{{NS_OPF}}}item"):
         if item.get("media-type") != "application/xhtml+xml":
             continue
         href = item.get("href") or ""
-        if "cover" not in Path(href).name.lower():
+        if not re.search(r"(?:^|[-_.])cover(?:page)?(?:[-_.]|\d|$)", Path(href).stem, re.IGNORECASE):
             continue
-        file_path = base_dir / href.replace("/", os.sep)
+        file_path = base_dir / unquote(href)
         if not file_path.exists():
             continue
         try:
@@ -223,18 +232,31 @@ def fix_cover_image_references(opf_path: str, root: Path) -> int:
             continue
 
         modified = False
-        for img in doc.getroot().iter(f"{{{NS_XHTML}}}img"):
+        image_elements = list(doc.getroot().iter(f"{{{NS_XHTML}}}img"))
+        image_elements.extend(doc.getroot().iter(f"{{{NS_SVG}}}image"))
+        if len(image_elements) != 1 or doc.xpath("//*[@xml:base] | //*[local-name()='base' and @href]"):
+            continue
+        for img in image_elements:
+            src_attr = "src"
             src = img.get("src") or ""
             if not src:
+                xlink_attr = f"{{{NS_XLINK}}}href"
+                if img.get(xlink_attr):
+                    src_attr = xlink_attr
+                    src = img.get(xlink_attr) or ""
+                elif img.get("href"):
+                    src_attr = "href"
+                    src = img.get("href") or ""
+            if not src or src.startswith("#") or "?" in src or "#" in src:
                 continue
             try:
-                target = book_path(root, file_path.parent.resolve(), src)
+                target = book_path(root, file_path.parent.resolve(), unquote(src))
             except ValueError:
                 continue  # Never probe an external image on the local filesystem.
             if target.exists():
                 continue
-            relative_cover = os.path.relpath((base_dir / cover_href.replace("/", os.sep)).resolve(), file_path.parent.resolve())
-            img.set("src", relative_cover.replace(os.sep, "/"))
+            relative_cover = os.path.relpath(cover_file, file_path.parent.resolve())
+            img.set(src_attr, quote(relative_cover.replace(os.sep, "/")))
             modified = True
 
         if modified:

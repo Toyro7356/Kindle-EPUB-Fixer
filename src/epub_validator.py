@@ -217,7 +217,7 @@ def validate_epub(epub_path: str, book_type: str = "") -> List[str]:
                     content = zf.read(unquote(resolved) if unquote(resolved) in zf.namelist() else resolved).decode("utf-8")
                 except Exception:
                     continue
-                _scan_font_refs(href, resolved, content)
+                _scan_font_refs(href, resolved, re.sub(r"/\*.*?\*/", "", content, flags=re.DOTALL))
 
             for name in zf.namelist():
                 lowered = name.lower()

@@ -16,34 +16,47 @@
             <TextBlock Text="修复电子书与 Kindle 和 Send to Kindle 的兼容性问题。" Style="{StaticResource SecondaryTextStyle}" />
         </StackPanel>
 
-        <StackPanel Grid.Row="1" Spacing="6">
-            <TextBlock x:Name="QueueTitle" Text="文件队列" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button x:Name="AddButton" Click="AddFiles_Click" AutomationProperties.Name="添加 EPUB 文件">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <SymbolIcon Symbol="Add" />
-                        <TextBlock Text="添加文件" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <Button x:Name="SelectAllButton" Content="全选" MinWidth="80" Click="SelectAll_Click" IsEnabled="False" />
-                <Button x:Name="RemoveButton" Content="移除所选" Click="RemoveSelected_Click" IsEnabled="False" />
-                <Button x:Name="ClearButton" Content="清空队列" Click="ClearList_Click" IsEnabled="False" />
-            </StackPanel>
-        </StackPanel>
+        <CommandBar Grid.Row="1" Background="Transparent" DefaultLabelPosition="Right"
+                    OverflowButtonVisibility="Auto" IsDynamicOverflowEnabled="True"
+                    AutomationProperties.Name="修复列表操作">
+            <CommandBar.Content>
+                <Grid ColumnSpacing="12" MinHeight="48">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="AddButton" Click="AddFiles_Click" AutomationProperties.Name="添加 EPUB 文件">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE710;" FontSize="16" />
+                            <TextBlock Text="添加文件" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <TextBlock x:Name="ListSummary" Grid.Column="1" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"
+                               AutomationProperties.LiveSetting="Polite" />
+                </Grid>
+            </CommandBar.Content>
+            <AppBarButton x:Name="SelectAllButton" Icon="SelectAll" Label="全选" Click="SelectAll_Click"
+                          DynamicOverflowOrder="3" IsEnabled="False" />
+            <AppBarButton x:Name="RemoveButton" Icon="Remove" Label="移除所选" Click="RemoveSelected_Click"
+                          DynamicOverflowOrder="2" IsEnabled="False" />
+            <AppBarButton x:Name="ClearButton" Icon="Clear" Label="清空列表" Click="ClearList_Click"
+                          DynamicOverflowOrder="1" IsEnabled="False" />
+        </CommandBar>
 
         <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0"
                 AllowDrop="True" DragOver="Queue_DragOver" Drop="Queue_Drop">
             <Grid>
                 <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,8" Spacing="8">
                     <FontIcon Glyph="&#xE8A5;" FontSize="30" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Text="还没有 EPUB 文件" Style="{ThemeResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" />
-                    <TextBlock Text="拖入文件，或点击「添加文件」。" Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" />
+                    <TextBlock Text="将 EPUB 文件拖到这里" Style="{ThemeResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="也可以点击「添加文件」一次选择多本书。" Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" />
                 </StackPanel>
 
                 <ListView x:Name="TaskList" ItemsSource="{x:Bind ViewModel.Tasks}" SelectionMode="Multiple"
                           SelectionChanged="TaskList_SelectionChanged" ContextRequested="TaskList_ContextRequested"
                           Visibility="Collapsed" Padding="8,4"
-                          AutomationProperties.Name="EPUB 文件队列">
+                          AutomationProperties.Name="EPUB 修复列表">
                     <ListView.KeyboardAccelerators>
                         <KeyboardAccelerator Key="Delete" ScopeOwner="{Binding ElementName=TaskList}" Invoked="RemoveSelected_Invoked" />
                         <KeyboardAccelerator Key="A" Modifiers="Control" ScopeOwner="{Binding ElementName=TaskList}" Invoked="SelectAll_Invoked" />
@@ -63,7 +76,8 @@
                                 </Grid.ColumnDefinitions>
                                 <FontIcon Glyph="&#xE8A5;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind FilePath}">
-                                    <TextBlock Text="{x:Bind Name}" Style="{ThemeResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{x:Bind Name}" Style="{ThemeResource BodyStrongTextBlockStyle}"
+                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{x:Bind Status, Mode=OneWay}" Style="{StaticResource SecondaryTextStyle}" />
                                 </StackPanel>
                                 <HyperlinkButton Grid.Column="2" Content="详情" Click="Details_Click" Tag="{x:Bind}" VerticalAlignment="Center"

@@ -42,50 +42,10 @@
             android:theme="@style/Theme.KindleEpubFixer.Launch"
             android:relinquishTaskIdentity="true" android:noHistory="true" />
         <activity-alias
-            android:name=".LauncherAqua" android:targetActivity=".LauncherActivity"
-            android:label="@string/launcher_name"
-            android:icon="@mipmap/launcher_aqua" android:roundIcon="@mipmap/launcher_aqua"
-            android:enabled="false" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".LauncherSakura" android:targetActivity=".LauncherActivity"
-            android:label="@string/launcher_name"
-            android:icon="@mipmap/launcher_sakura" android:roundIcon="@mipmap/launcher_sakura"
-            android:enabled="false" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
             android:name=".LauncherSmile" android:targetActivity=".LauncherActivity"
             android:label="@string/launcher_name"
             android:icon="@mipmap/launcher_smile" android:roundIcon="@mipmap/launcher_smile"
             android:enabled="true" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".LauncherMidnight" android:targetActivity=".LauncherActivity"
-            android:label="@string/launcher_name"
-            android:icon="@mipmap/launcher_midnight" android:roundIcon="@mipmap/launcher_midnight"
-            android:enabled="false" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".LauncherBerry" android:targetActivity=".LauncherActivity"
-            android:label="@string/launcher_name"
-            android:icon="@mipmap/launcher_berry" android:roundIcon="@mipmap/launcher_berry"
-            android:enabled="false" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

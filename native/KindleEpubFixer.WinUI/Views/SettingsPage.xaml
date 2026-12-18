@@ -19,7 +19,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                        <StackPanel Style="{StaticResource CardHeaderStyle}">
                             <TextBlock Text="应用主题" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                             <TextBlock Text="选择界面和标题栏使用的颜色模式。" Style="{StaticResource SecondaryTextStyle}" />
                         </StackPanel>
@@ -34,15 +34,21 @@
 
                 <TextBlock Text="字体" Style="{StaticResource SectionHeadingStyle}" Margin="0,8,0,0" />
                 <Border Style="{StaticResource CardStyle}">
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="自定义字体" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                        <TextBlock Text="导入字体文件，供修复 EPUB 时使用。" Style="{StaticResource SecondaryTextStyle}" />
-                        <Button Content="导入字体" Click="AddFonts_Click" />
-                    </StackPanel>
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Style="{StaticResource CardHeaderStyle}">
+                            <TextBlock Text="自定义字体" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Text="导入字体文件，供修复 EPUB 时使用。" Style="{StaticResource SecondaryTextStyle}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="导入字体" Click="AddFonts_Click" VerticalAlignment="Center" MinWidth="120" />
+                    </Grid>
                 </Border>
-                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <Expander Style="{StaticResource CardExpanderStyle}" AutomationProperties.Name="字体回退规则">
                     <Expander.Header>
-                        <StackPanel Spacing="3">
+                        <StackPanel Style="{StaticResource ExpanderHeaderStyle}">
                             <TextBlock Text="字体回退规则" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                             <TextBlock Text="设置找不到原字体时的替代顺序。" Style="{StaticResource SecondaryTextStyle}" />
                         </StackPanel>

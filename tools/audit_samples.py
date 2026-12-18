@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -46,7 +47,8 @@ def analyze_input(epub_path: Path) -> dict:
 
 def audit_one(epub_path: Path, output_dir: Path) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / epub_path.name
+    digest = hashlib.sha256(str(epub_path.resolve()).encode("utf-8")).hexdigest()[:12]
+    output_path = output_dir / f"{digest}-{epub_path.name}"
     started = time.perf_counter()
     logs: list[str] = []
 

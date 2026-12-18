@@ -1,154 +1,74 @@
 using Microsoft.Win32;
 using System;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Kindle EPUB Fixer Setup")]
-[assembly: AssemblyDescription("Installer for Kindle EPUB Fixer.")]
-[assembly: AssemblyProduct("Kindle EPUB Fixer")]
-[assembly: AssemblyCompany("Kindle EPUB Fixer")]
-[assembly: AssemblyCopyright("Copyright © 2026 Kindle EPUB Fixer contributors")]
-[assembly: AssemblyVersion("3.0.0.0")]
-[assembly: AssemblyFileVersion("3.0.0.1")]
-[assembly: AssemblyInformationalVersion("3.0.0-beta1")]
-
-internal static class InstallerProgram
+internal static partial class Installer
 {
-    private const string AppName = "Kindle EPUB Fixer";
-    private const string AppExeName = "KindleEpubFixer.WinUI.exe";
-    private const string ResourceName = "KindleEpubFixer.Payload.zip";
-    private const string UninstallRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KindleEpubFixer";
-    private const string Version = "3.0.0-beta1";
+    internal const string AppName = "Kindle EPUB Fixer";
+    internal const string AppExeName = "KindleEpubFixer.WinUI.exe";
+    internal const string ResourceName = "KindleEpubFixer.Payload.zip";
+    internal const string UninstallRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KindleEpubFixer";
+    internal const string Version = "3.0.0-beta2";
 
-    [STAThread]
-    private static int Main(string[] args)
+    private static ZipArchive OpenPayload(Assembly package)
     {
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-
-        if (args.Length > 0 && string.Equals(args[0], "/uninstall", StringComparison.OrdinalIgnoreCase))
-        {
-            return RunUninstall(args);
-        }
-
-        if (HasArg(args, "/install") || HasArg(args, "/quiet") || GetArgValue(args, "/dir") != null)
-        {
-            try
-            {
-                var installDirectory = GetArgValue(args, "/dir") ?? DefaultInstallDirectory;
-                Install(installDirectory, HasArg(args, "/desktop-shortcut"), !HasArg(args, "/no-start-menu"));
-                return 0;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return 1;
-            }
-        }
-
-        Application.Run(new InstallForm());
-        return 0;
+        var stream = package.GetManifestResourceStream(ResourceName);
+        if (stream == null) throw new InvalidDataException("安装包缺少应用文件。");
+        return new ZipArchive(stream, ZipArchiveMode.Read);
     }
 
-    private static bool HasArg(string[] args, string name)
+    private static void ExtractFile(ZipArchiveEntry entry, string root)
     {
-        return Array.Exists(args, arg => string.Equals(arg, name, StringComparison.OrdinalIgnoreCase));
+        var path = Path.GetFullPath(Path.Combine(root, entry.FullName));
+        if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("安装包包含无效路径。");
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        if (entry.Name.Length > 0) entry.ExtractToFile(path);
     }
 
-    private static string GetArgValue(string[] args, string name)
-    {
-        for (var i = 0; i < args.Length - 1; i++)
-        {
-            if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
-            {
-                return args[i + 1];
-            }
-        }
-
-        return null;
-    }
-
-    private static int RunUninstall(string[] args)
-    {
-        var quiet = Array.Exists(args, arg => string.Equals(arg, "/quiet", StringComparison.OrdinalIgnoreCase));
-        var removeUserData = !Array.Exists(args, arg => string.Equals(arg, "/keep-user-data", StringComparison.OrdinalIgnoreCase));
-        var installDirectory = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-        if (!IsSafeInstallDirectory(installDirectory))
-        {
-            MessageBox.Show("Install directory is not safe to remove.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return 1;
-        }
-
-        if (!quiet)
-        {
-            var result = MessageBox.Show(
-                "Uninstall Kindle EPUB Fixer and remove installed files, settings, and added fonts?",
-                AppName,
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-            if (result != DialogResult.Yes)
-            {
-                return 0;
-            }
-        }
-
-        try
-        {
-            KillRunningAppProcesses(installDirectory);
-            DeleteShortcuts();
-            Registry.CurrentUser.DeleteSubKeyTree(UninstallRegistryKey, throwOnMissingSubKey: false);
-            if (removeUserData)
-            {
-                ScheduleDirectoryRemoval(installDirectory, UserDataDirectory);
-            }
-            else
-            {
-                ScheduleDirectoryRemoval(installDirectory);
-            }
-            if (!quiet)
-            {
-                MessageBox.Show("Uninstall completed.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return 1;
-        }
-    }
-
-    private static void Install(string installDirectory, bool createDesktopShortcut, bool createStartMenuShortcut)
+    internal static void Install(Assembly package, string installDirectory, bool createDesktopShortcut,
+        bool createStartMenuShortcut, IProgress<int> progress = null)
     {
         installDirectory = Path.GetFullPath(Environment.ExpandEnvironmentVariables(installDirectory));
         if (!IsSafeInstallDirectory(installDirectory))
         {
-            throw new InvalidOperationException("Please choose a normal application folder, not a drive root or system folder.");
+            throw new InvalidOperationException("请选择独立的应用文件夹，不能使用磁盘根目录或系统目录。");
         }
 
         Directory.CreateDirectory(installDirectory);
-        KillRunningAppProcesses(installDirectory);
-        ClearDirectory(installDirectory);
-
-        var payloadZip = WritePayloadToTempZip();
-        try
+        if (Directory.EnumerateFileSystemEntries(installDirectory).Any() &&
+            !(File.Exists(Path.Combine(installDirectory, AppExeName)) && File.Exists(Path.Combine(installDirectory, "Uninstall.exe"))))
         {
-            ZipFile.ExtractToDirectory(payloadZip, installDirectory);
-        }
-        finally
-        {
-            TryDeleteFile(payloadZip);
+            throw new InvalidOperationException("文件夹中已有其他文件。请使用空文件夹或原安装目录。");
         }
 
-        var currentExe = Assembly.GetExecutingAssembly().Location;
-        File.Copy(currentExe, Path.Combine(installDirectory, "Uninstall.exe"), overwrite: true);
+        using (var archive = OpenPayload(package))
+        {
+            var root = installDirectory.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (package.Location.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("请将安装程序移到安装目录外再运行。");
+            long total = archive.Entries.Sum(entry => entry.Length);
+            long written = 0;
+            int last = 0;
+            KillRunningAppProcesses(installDirectory);
+            ClearDirectory(installDirectory);
+            foreach (var entry in archive.Entries)
+            {
+                ExtractFile(entry, root);
+                written += entry.Length;
+                var percent = (int)(written * 95 / Math.Max(1, total));
+                if (progress != null && percent > last) progress.Report(percent);
+                last = percent;
+            }
+        }
+
+        File.Copy(package.Location, Path.Combine(installDirectory, "Uninstall.exe"), overwrite: true);
 
         var installedExe = Path.Combine(installDirectory, AppExeName);
         if (!File.Exists(installedExe))
@@ -156,9 +76,12 @@ internal static class InstallerProgram
             throw new FileNotFoundException("Installed WinUI executable is missing.", installedExe);
         }
 
+        // Explorer caches icons by file path and index, even when the executable is replaced.
+        var icon = InstallShellIcon(installDirectory);
+        NotifyUpdated(installedExe);
         if (createStartMenuShortcut)
         {
-            CreateShortcut(StartMenuShortcutPath, installedExe, installDirectory);
+            CreateShortcut(StartMenuShortcutPath, installedExe, installDirectory, icon);
         }
         else
         {
@@ -167,33 +90,36 @@ internal static class InstallerProgram
 
         if (createDesktopShortcut)
         {
-            CreateShortcut(DesktopShortcutPath, installedExe, installDirectory);
+            CreateShortcut(DesktopShortcutPath, installedExe, installDirectory, icon);
         }
         else
         {
             TryDeleteFile(DesktopShortcutPath);
         }
 
-        WriteUninstallRegistry(installDirectory, installedExe);
+        WriteUninstallRegistry(installDirectory, icon);
     }
 
-    private static string WritePayloadToTempZip()
+    private static string InstallShellIcon(string directory)
     {
-        var tempZip = Path.Combine(Path.GetTempPath(), "KindleEpubFixer.Install." + Guid.NewGuid().ToString("N") + ".zip");
-        using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName))
+        var source = Path.Combine(directory, "Assets", "app.ico");
+        using (var hash = SHA256.Create())
         {
-            if (resource == null)
-            {
-                throw new InvalidOperationException("Embedded installer payload is missing.");
-            }
-
-            using (var output = new FileStream(tempZip, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                resource.CopyTo(output);
-            }
+            var id = BitConverter.ToString(hash.ComputeHash(File.ReadAllBytes(source)), 0, 8).Replace("-", "");
+            var icon = Path.Combine(directory, "Assets", "shell-" + id + ".ico");
+            File.Copy(source, icon, true);
+            return icon + ",0";
         }
+    }
 
-        return tempZip;
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern void SHChangeNotify(int eventId, uint flags, string path, IntPtr unused);
+
+    private static void NotifyUpdated(string path)
+    {
+        const int SHCNE_UPDATEITEM = 0x2000;
+        const uint SHCNF_PATHW = 0x0005;
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, path, IntPtr.Zero);
     }
 
     private static void ClearDirectory(string directory)
@@ -247,7 +173,7 @@ internal static class InstallerProgram
         }
     }
 
-    private static void WriteUninstallRegistry(string installDirectory, string installedExe)
+    private static void WriteUninstallRegistry(string installDirectory, string icon)
     {
         using (var key = Registry.CurrentUser.CreateSubKey(UninstallRegistryKey))
         {
@@ -261,7 +187,7 @@ internal static class InstallerProgram
             key.SetValue("DisplayVersion", Version);
             key.SetValue("Publisher", "Kindle EPUB Fixer");
             key.SetValue("InstallLocation", installDirectory);
-            key.SetValue("DisplayIcon", installedExe);
+            key.SetValue("DisplayIcon", icon);
             key.SetValue("UninstallString", Quote(uninstallExe) + " /uninstall");
             key.SetValue("QuietUninstallString", Quote(uninstallExe) + " /uninstall /quiet");
             key.SetValue("NoModify", 1, RegistryValueKind.DWord);
@@ -288,7 +214,7 @@ internal static class InstallerProgram
         return (int)Math.Min(int.MaxValue, Math.Max(1, total / 1024));
     }
 
-    private static void CreateShortcut(string shortcutPath, string targetPath, string workingDirectory)
+    private static void CreateShortcut(string shortcutPath, string targetPath, string workingDirectory, string icon)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(shortcutPath));
 
@@ -303,48 +229,9 @@ internal static class InstallerProgram
         var shortcutType = shortcut.GetType();
         shortcutType.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { targetPath });
         shortcutType.InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { workingDirectory });
-        shortcutType.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { targetPath });
+        shortcutType.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { icon });
         shortcutType.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, shortcut, null);
-    }
-
-    private static void DeleteShortcuts()
-    {
-        TryDeleteFile(StartMenuShortcutPath);
-        TryDeleteFile(DesktopShortcutPath);
-    }
-
-    private static void ScheduleDirectoryRemoval(params string[] directories)
-    {
-        var tempBatch = Path.Combine(Path.GetTempPath(), "KindleEpubFixer.Uninstall." + Guid.NewGuid().ToString("N") + ".cmd");
-        var removalLines = "";
-        foreach (var directory in directories)
-        {
-            if (string.IsNullOrWhiteSpace(directory) || !IsSafeInstallDirectory(directory))
-            {
-                continue;
-            }
-
-            removalLines += "rmdir /s /q " + Quote(Path.GetFullPath(directory)) + "\r\n";
-        }
-
-        File.WriteAllText(
-            tempBatch,
-            "@echo off\r\n" +
-            "ping 127.0.0.1 -n 3 > nul\r\n" +
-            "for /l %%i in (1,1,20) do (\r\n" +
-            removalLines +
-            "  ping 127.0.0.1 -n 2 > nul\r\n" +
-            ")\r\n" +
-            "del /f /q \"%~f0\"\r\n");
-
-        Process.Start(new ProcessStartInfo
-        {
-            FileName = "cmd.exe",
-            Arguments = "/c " + Quote(tempBatch),
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            WindowStyle = ProcessWindowStyle.Hidden,
-        });
+        NotifyUpdated(shortcutPath);
     }
 
     private static bool IsSafeInstallDirectory(string directory)
@@ -397,7 +284,7 @@ internal static class InstallerProgram
         return "\"" + value.Replace("\"", "\\\"") + "\"";
     }
 
-    private static string StartMenuShortcutPath
+    internal static string StartMenuShortcutPath
     {
         get
         {
@@ -408,7 +295,7 @@ internal static class InstallerProgram
         }
     }
 
-    private static string DesktopShortcutPath
+    internal static string DesktopShortcutPath
     {
         get
         {
@@ -418,17 +305,7 @@ internal static class InstallerProgram
         }
     }
 
-    private static string UserDataDirectory
-    {
-        get
-        {
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "KindleEpubFixer");
-        }
-    }
-
-    private static string DefaultInstallDirectory
+    internal static string DefaultInstallDirectory
     {
         get
         {
@@ -436,168 +313,6 @@ internal static class InstallerProgram
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Programs",
                 "Kindle EPUB Fixer");
-        }
-    }
-
-    private sealed class InstallForm : Form
-    {
-        private readonly TextBox _installPathBox;
-        private readonly CheckBox _desktopShortcutBox;
-        private readonly CheckBox _startMenuShortcutBox;
-        private readonly Button _installButton;
-        private readonly Button _cancelButton;
-        private readonly ProgressBar _progressBar;
-
-        public InstallForm()
-        {
-            Text = AppName + " Setup";
-            StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            AutoScaleDimensions = new SizeF(96F, 96F);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(620, 330);
-            Font = new Font("Segoe UI", 10F);
-
-            var title = new Label
-            {
-                Text = "Install " + AppName,
-                Font = new Font("Segoe UI", 18F, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(24, 22),
-            };
-            Controls.Add(title);
-
-            var description = new Label
-            {
-                Text = "Choose an installation folder. Existing files from an older version will be replaced.",
-                AutoSize = false,
-                Location = new Point(26, 70),
-                Size = new Size(560, 42),
-            };
-            Controls.Add(description);
-
-            var pathLabel = new Label
-            {
-                Text = "Install folder",
-                AutoSize = true,
-                Location = new Point(26, 124),
-            };
-            Controls.Add(pathLabel);
-
-            _installPathBox = new TextBox
-            {
-                Text = InstallerProgram.DefaultInstallDirectory,
-                Location = new Point(28, 150),
-                Size = new Size(470, 30),
-            };
-            Controls.Add(_installPathBox);
-
-            var browseButton = new Button
-            {
-                Text = "Browse...",
-                Location = new Point(508, 148),
-                Size = new Size(86, 34),
-            };
-            browseButton.Click += (_, __) => BrowseForFolder();
-            Controls.Add(browseButton);
-
-            _startMenuShortcutBox = new CheckBox
-            {
-                Text = "Create Start menu shortcut",
-                Checked = true,
-                AutoSize = true,
-                Location = new Point(30, 202),
-            };
-            Controls.Add(_startMenuShortcutBox);
-
-            _desktopShortcutBox = new CheckBox
-            {
-                Text = "Create desktop shortcut",
-                Checked = false,
-                AutoSize = true,
-                Location = new Point(30, 232),
-            };
-            Controls.Add(_desktopShortcutBox);
-
-            _progressBar = new ProgressBar
-            {
-                Style = ProgressBarStyle.Marquee,
-                MarqueeAnimationSpeed = 0,
-                Location = new Point(28, 272),
-                Size = new Size(360, 18),
-            };
-            Controls.Add(_progressBar);
-
-            _installButton = new Button
-            {
-                Text = "Install",
-                Location = new Point(406, 258),
-                Size = new Size(90, 38),
-            };
-            _installButton.Click += (_, __) => BeginInstall();
-            Controls.Add(_installButton);
-
-            _cancelButton = new Button
-            {
-                Text = "Cancel",
-                Location = new Point(506, 258),
-                Size = new Size(90, 38),
-            };
-            _cancelButton.Click += (_, __) => Close();
-            Controls.Add(_cancelButton);
-        }
-
-        private void BrowseForFolder()
-        {
-            using (var dialog = new FolderBrowserDialog())
-            {
-                dialog.Description = "Choose install folder";
-                dialog.SelectedPath = _installPathBox.Text;
-                if (dialog.ShowDialog(this) == DialogResult.OK)
-                {
-                    _installPathBox.Text = dialog.SelectedPath;
-                }
-            }
-        }
-
-        private void BeginInstall()
-        {
-            var installDirectory = _installPathBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(installDirectory))
-            {
-                MessageBox.Show(this, "Please choose an install folder.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            _installButton.Enabled = false;
-            _cancelButton.Enabled = false;
-            _progressBar.MarqueeAnimationSpeed = 30;
-
-            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
-            {
-                try
-                {
-                    Install(installDirectory, _desktopShortcutBox.Checked, _startMenuShortcutBox.Checked);
-                    BeginInvoke(new Action(() =>
-                    {
-                        _progressBar.MarqueeAnimationSpeed = 0;
-                        MessageBox.Show(this, "Installation completed.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        Close();
-                    }));
-                }
-                catch (Exception ex)
-                {
-                    BeginInvoke(new Action(() =>
-                    {
-                        _progressBar.MarqueeAnimationSpeed = 0;
-                        _installButton.Enabled = true;
-                        _cancelButton.Enabled = true;
-                        MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }));
-                }
-            });
         }
     }
 }

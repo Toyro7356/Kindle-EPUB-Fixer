@@ -13,18 +13,20 @@ Kindle EPUB Fixer 是面向 Kindle / Send to Kindle 的 EPUB 兼容性修复与�
 
 Kindle EPUB Fixer repairs EPUB files for Kindle and Send to Kindle, and can also turn supported web novel sources into Kindle-friendly EPUB files.
 
-## 3.0.0-beta1
+## 3.0.0-beta2
 
 | 平台 / Platform | 安装包 / Download |
 | --- | --- |
-| Android 8.0+ · arm64-v8a / x86_64 | [签名 APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta1/KindleEpubFixer-3.0.0-beta1-Android.apk) |
-| Windows 10/11 · x64 | [Windows 安装程序](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta1/KindleEpubFixer-3.0.0-beta1-Setup.exe) |
+| Android 8.0+ · arm64-v8a / x86_64 | [签名 APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta2/KindleEpubFixer-3.0.0-beta2-Android.apk) |
+| Windows 10/11 · x64 | [Windows 安装程序](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta2/KindleEpubFixer-3.0.0-beta2-Setup.exe) |
 
 [Beta 更新日志 / Release notes](CHANGELOG.md) · [最新稳定版 / Latest stable](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/latest)
 
+Android 公开签名版 Beta 1 可直接覆盖升级到 Beta 2，无需卸载。可用 [APK 校验文件](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta2/KindleEpubFixer-3.0.0-beta2-Android.apk.sha256) 和 [Windows 校验文件](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta2/KindleEpubFixer-3.0.0-beta2-Setup.exe.sha256) 核对下载。
+
 从 Android 本机调试版迁移时，先把书架里的文件另存到应用外，再卸载旧包。公开版使用独立签名，无法直接覆盖调试版。
 
-If you installed a local debug build, export your books before uninstalling it. The public APK uses a separate signing certificate.
+The signed Beta 1 APK supports an in-place update to Beta 2. If you installed a local debug build, export your books before uninstalling it. The public APK uses a separate signing certificate.
 
 ## 核心原则 / Principles
 
@@ -62,13 +64,13 @@ If you installed a local debug build, export your books before uninstalling it. 
 
 ### Android
 
-Android 8.0 及以上的 64 位设备可以在本机批量修复 EPUB，按章节或分卷转制网络小说，并通过系统文件选择器保存或分享。支持平板布局、深色模式、动态配色和五款可选桌面图标。详见 [Android 构建和使用说明](android/README.md)。
+Android 8.0 及以上的 64 位设备可以在本机批量修复 EPUB，按章节或分卷转制网络小说，并通过系统文件选择器保存或分享。支持平板布局、深色模式、系统动态配色和自定义主题色。图标可在彩色和单色线稿之间切换。桌面线稿跟随应用明暗和系统配色，自定义颜色匹配最近的内置色系。详见 [Android 构建和使用说明](android/README.md)。
 
 The [Android app](android/README.md) supports local repair, web-novel conversion, a searchable bookshelf and sharing on 64-bit Android 8.0 or newer.
 
 ### Windows GUI
 
-运行 Windows x64 安装程序，可覆盖更新。窗口和标题栏图标跟随应用主题，桌面快捷方式使用多尺寸彩色图标。
+运行原生 WinUI 3 安装程序，可覆盖更新。应用会记住窗口位置、尺寸和最大化状态，显示器变更后会将窗口调整到可用区域。「设置 → 外观」可选择跟随系统、浅色或深色模式。强调色跟随 Windows，窗口和标题栏图标跟随应用主题，桌面快捷方式使用多尺寸彩色图标。
 
 Run the x64 installer to install or update the app. The window icon follows the app theme.
 
@@ -193,6 +195,6 @@ Release notes for both stable and beta builds include all changelog entries from
 正式版与预发布版的说明均包含自上一个正式版以来的更新。例如 `v2.3.0` 包含 `2.3.0` 和 `2.3.0-beta1` 两段更新日志。
 
 ```bash
-git tag -s v3.0.0-beta1 -m "release: v3.0.0-beta1"
-git push --atomic origin beta v3.0.0-beta1
+git tag -s v3.0.0-beta2 -m "release: v3.0.0-beta2"
+git push --atomic origin beta v3.0.0-beta2
 ```

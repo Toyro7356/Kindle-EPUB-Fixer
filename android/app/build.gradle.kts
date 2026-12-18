@@ -18,8 +18,8 @@ android {
         applicationId = "com.toyro7356.kindleepubfixer"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "3.0.0-beta1"
+        versionCode = 4
+        versionName = "3.0.0-beta2"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -71,7 +71,89 @@ abstract class BookAssets : DefaultTask() {
         }
     }
 }
+
+abstract class LauncherIcons : DefaultTask() {
+    @get:OutputDirectory abstract val resources: DirectoryProperty
+    @get:OutputFile abstract val manifest: RegularFileProperty
+
+    @TaskAction
+    fun generate() {
+        val mipmaps = resources.get().asFile.resolve("mipmap-anydpi").apply { mkdirs() }
+        val palettes = listOf(
+            "System" to listOf("#D0F3E9", "#004E43", "#092621", "#A8EEDD"),
+            "Neutral" to listOf("#EDEDF2", "#282931", "#17181E", "#E6E6EC"),
+            "0" to listOf("#FFDEDC", "#7D2427", "#361619", "#FFBCB6"),
+            "30" to listOf("#FFE3C9", "#733E10", "#311D0F", "#FFCA98"),
+            "60" to listOf("#F9EEBA", "#584D08", "#28230C", "#F5DE78"),
+            "90" to listOf("#E4F3BE", "#3A5512", "#1C290E", "#C6E990"),
+            "120" to listOf("#D7F4D0", "#21542A", "#102A16", "#A5E6A3"),
+            "150" to listOf("#CBF5DD", "#005438", "#08291D", "#92EABE"),
+            "180" to listOf("#C9F3EF", "#005255", "#09272A", "#96E7DF"),
+            "210" to listOf("#D7EAFF", "#154D75", "#0E2339", "#A4D1FF"),
+            "240" to listOf("#E2E5FF", "#333E86", "#191E3E", "#BCC6FF"),
+            "270" to listOf("#EEE1FF", "#543287", "#261A39", "#D8BBFF"),
+            "300" to listOf("#F9DEFA", "#6D236D", "#301632", "#F3B2F4"),
+            "330" to listOf("#FFDDEB", "#7B214B", "#361425", "#FFB3D2"),
+        )
+        val aliases = StringBuilder()
+        for ((palette, colors) in palettes) for (dark in listOf(false, true)) {
+            val mode = if (dark) "Dark" else "Light"
+            val icon = "launcher_ink_${palette.lowercase()}_${mode.lowercase()}"
+            val mask = if (dark) "reader_ink_night" else "reader_ink"
+            val paper = colors[if (dark) 2 else 0]
+            val line = colors[if (dark) 3 else 1]
+            fun drawable(background: String, foreground: String) = """
+                <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+                    <background>
+                        <shape android:shape="rectangle">
+                            <solid android:color="$background"/>
+                            <corners android:radius="24dp"/>
+                        </shape>
+                    </background>
+                    <foreground>
+                        <inset android:inset="16.67%">
+                            <bitmap android:src="@drawable/$mask" android:gravity="fill" android:filter="true" android:tint="$foreground"/>
+                        </inset>
+                    </foreground>
+                    <monochrome android:drawable="@drawable/ic_launcher_mono"/>
+                </adaptive-icon>
+            """.trimIndent()
+            mipmaps.resolve("$icon.xml").writeText(drawable(paper, line))
+            if (palette == "System") {
+                val dynamic = resources.get().asFile.resolve("mipmap-anydpi-v31").apply { mkdirs() }
+                dynamic.resolve("$icon.xml").writeText(drawable(
+                    if (dark) "@android:color/system_accent1_900" else "@android:color/system_accent1_100",
+                    if (dark) "@android:color/system_accent1_100" else "@android:color/system_accent1_800",
+                ))
+            }
+            aliases.appendLine("""
+                <activity-alias android:name=".LauncherInk$palette$mode" android:targetActivity=".LauncherActivity"
+                    android:label="@string/launcher_name" android:enabled="false" android:exported="true"
+                    android:icon="@mipmap/$icon" android:roundIcon="@mipmap/$icon">
+                    <intent-filter>
+                        <action android:name="android.intent.action.MAIN"/>
+                        <category android:name="android.intent.category.LAUNCHER"/>
+                    </intent-filter>
+                </activity-alias>
+            """.trimIndent())
+        }
+        manifest.get().asFile.writeText("""
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                <application>
+                    <activity android:name=".LauncherActivity"/>
+                    $aliases
+                </application>
+            </manifest>
+        """.trimIndent())
+    }
+}
+
 androidComponents.onVariants { variant ->
+    val icons = tasks.register<LauncherIcons>("${variant.name}LauncherIcons") {
+        manifest.set(layout.buildDirectory.file("generated/launcher/${variant.name}/AndroidManifest.xml"))
+    }
+    variant.sources.res?.addGeneratedSourceDirectory(icons, LauncherIcons::resources)
+    variant.sources.manifests.addGeneratedManifestFile(icons, LauncherIcons::manifest)
     val assets = tasks.register<BookAssets>("${variant.name}BookAssets") {
         files.from("../../LICENSE", "../../fonts/common/ZhuqueFangsong-Regular.ttf", "../../fonts/common/LICENSE.zhuque.txt")
     }
@@ -128,6 +210,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    implementation("com.materialkolor:material-kolor:5.0.1")
     implementation("androidx.compose.material3:material3-adaptive-navigation-suite")
     implementation("androidx.documentfile:documentfile:1.1.0")
     testImplementation(composeBom)

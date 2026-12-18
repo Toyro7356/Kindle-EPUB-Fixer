@@ -1,4 +1,5 @@
 <resources>
+    <item type="drawable" name="launcher_ink_mask">@drawable/reader_ink</item>
     <color name="window_background">#F6F9F7</color>
     <color name="accent">#006B5C</color>
 </resources>

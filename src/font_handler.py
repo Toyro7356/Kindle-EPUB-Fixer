@@ -633,7 +633,7 @@ def scan_fonts(temp_dir: str) -> FontScanResult:
     missing = {
         family
         for family in (used_families | broken_faces)
-        if family not in embedded and not _is_builtin_or_generic_font(family)
+        if family not in embedded and (family in broken_faces or not _is_builtin_or_generic_font(family))
     }
     used_families = {family for family in used_families if not _is_builtin_or_generic_font(family)}
 

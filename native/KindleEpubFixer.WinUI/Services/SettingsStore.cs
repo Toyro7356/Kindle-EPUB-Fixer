@@ -102,7 +102,7 @@ public sealed class SettingsStore
                 LightNovelCookie = lightNovelCookie.GetString() ?? string.Empty;
             }
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             DefaultOutputDirectory = string.Empty;
             Theme = "system";
@@ -130,7 +130,7 @@ public sealed class SettingsStore
             ["remember_lightnovel_cookie"] = RememberLightNovelCookie,
             ["lightnovel_cookie"] = RememberLightNovelCookie ? LightNovelCookie : string.Empty,
         };
-        File.WriteAllText(AppPaths.AppSettingsPath, JsonSerializer.Serialize(payload, JsonOptions));
+        WriteAtomically(AppPaths.AppSettingsPath, JsonSerializer.Serialize(payload, JsonOptions));
     }
 
     public void SaveAliases(IEnumerable<FontAlias> aliases)
@@ -145,7 +145,49 @@ public sealed class SettingsStore
         {
             ["family_aliases"] = familyAliases,
         };
-        File.WriteAllText(AppPaths.FontSettingsPath, JsonSerializer.Serialize(payload, JsonOptions));
+        WriteAtomically(AppPaths.FontSettingsPath, JsonSerializer.Serialize(payload, JsonOptions));
+    }
+
+    internal static WindowPlacement? LoadWindowPlacement()
+    {
+        try
+        {
+            var path = AppPaths.WindowPlacementPath;
+            return File.Exists(path) ? JsonSerializer.Deserialize<WindowPlacement>(File.ReadAllText(path)) : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    internal static void SaveWindowPlacement(WindowPlacement placement)
+    {
+        try
+        {
+            WriteAtomically(AppPaths.WindowPlacementPath, JsonSerializer.Serialize(placement, JsonOptions));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine(ex.Message);
+        }
+    }
+
+    private static void WriteAtomically(string path, string content)
+    {
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporary, content);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+            {
+                File.Delete(temporary);
+            }
+        }
     }
 
     private static void AddDefaultAlias(List<FontAlias> aliases, string family, string fallbacks)

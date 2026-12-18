@@ -4,7 +4,10 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Windows.Graphics;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Foundation;
+using Windows.UI.ViewManagement;
 
 namespace KindleEpubFixer.WinUI;
 
@@ -14,6 +17,7 @@ public sealed partial class MainWindow : Window
     private ConversionPage? _conversionPage;
     private SettingsPage? _settingsPage;
     private AboutPage? _aboutPage;
+    private Storyboard? _paneTransition;
 
     internal SettingsStore Settings { get; } = new();
 
@@ -26,37 +30,74 @@ public sealed partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
         ApplyTheme();
 
-        RootLayout.ActualThemeChanged += (_, _) => UpdateIcon();
+        RootLayout.ActualThemeChanged += (_, _) =>
+        {
+            UpdateIcon();
+            UpdateTitleBarTheme();
+        };
         UpdateIcon();
-        RootLayout.Loaded += SetInitialWindowSize;
+        RootNav.Loaded += (_, _) => SetPaneLayout(RootNav.IsPaneOpen, false);
+        RootNav.DisplayModeChanged += (_, _) => SetPaneLayout(RootNav.IsPaneOpen, false);
+        RootNav.PaneOpening += (_, _) => SetPaneLayout(true, RootNav.IsLoaded);
+        RootNav.PaneClosing += (_, _) => SetPaneLayout(false, RootNav.IsLoaded);
+        RootNav.PaneClosed += (_, _) => Canvas.SetZIndex(RootNav, 0);
+        Closed += (_, _) =>
+        {
+            _paneTransition?.Stop();
+            _homePage?.CancelForShutdown();
+            _conversionPage?.CancelForShutdown();
+        };
         RootNav.SelectedItem = HomeItem;
+        WindowPlacement.Initialize(AppWindow);
+    }
+
+    private void SetPaneLayout(bool open, bool animate)
+    {
+        var inline = RootNav.DisplayMode == NavigationViewDisplayMode.Expanded;
+        var width = inline && open ? RootNav.OpenPaneLength : RootNav.CompactPaneLength;
+        if (!inline && open) Canvas.SetZIndex(RootNav, 1);
+        else if (inline || !animate) Canvas.SetZIndex(RootNav, 0);
+
+        var current = PaneSpace.Width;
+        _paneTransition?.Stop();
+        _paneTransition = null;
+        PaneSpace.Width = width;
+        if (!inline || !animate || Math.Abs(current - width) < 0.5 || !new UISettings().AnimationsEnabled) return;
+
+        var animation = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true, FillBehavior = FillBehavior.Stop };
+        animation.KeyFrames.Add(new LinearDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = current });
+        animation.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = TimeSpan.FromMilliseconds(200),
+            KeySpline = new KeySpline { ControlPoint1 = new Point(0, 0.35), ControlPoint2 = new Point(0.15, 1) },
+            Value = width
+        });
+        Storyboard.SetTarget(animation, PaneSpace);
+        Storyboard.SetTargetProperty(animation, "Width");
+        _paneTransition = new Storyboard();
+        _paneTransition.Children.Add(animation);
+        _paneTransition.Begin();
     }
 
     private void UpdateIcon()
     {
-        var name = RootLayout.ActualTheme == ElementTheme.Dark ? "app-dark" : "app";
-        var asset = Path.Combine(AppContext.BaseDirectory, "Assets", name);
-        AppWindow.SetIcon(asset + ".ico");
+        var theme = RootLayout.RequestedTheme == ElementTheme.Default ? RootLayout.ActualTheme : RootLayout.RequestedTheme;
+        var name = theme == ElementTheme.Dark ? "app-dark" : "app";
+        SetWindowIcon(AppWindow, theme);
         AppTitleBar.IconSource = new ImageIconSource
         {
-            ImageSource = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(asset + ".png")),
+            ImageSource = new BitmapImage
+            {
+                CreateOptions = BitmapCreateOptions.IgnoreImageCache,
+                UriSource = new Uri($"ms-appx:///Assets/{name}.png"),
+            },
         };
     }
 
-    private void SetInitialWindowSize(object sender, RoutedEventArgs e)
+    internal static void SetWindowIcon(AppWindow window, ElementTheme theme)
     {
-        RootLayout.Loaded -= SetInitialWindowSize;
-        var scale = RootLayout.XamlRoot.RasterizationScale;
-        var workArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.PreferredMinimumWidth = Math.Min((int)Math.Round(560 * scale), workArea.Width);
-            presenter.PreferredMinimumHeight = Math.Min((int)Math.Round(460 * scale), workArea.Height);
-        }
-
-        AppWindow.Resize(new SizeInt32(
-            Math.Min((int)Math.Round(1120 * scale), (int)(workArea.Width * 0.9)),
-            Math.Min((int)Math.Round(760 * scale), (int)(workArea.Height * 0.9))));
+        var file = theme == ElementTheme.Dark ? "app-dark.ico" : "app.ico";
+        window.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", file));
     }
 
     internal void ApplyTheme()
@@ -67,7 +108,13 @@ public sealed partial class MainWindow : Window
             "dark" => ElementTheme.Dark,
             _ => ElementTheme.Default,
         };
-        AppWindow.TitleBar.PreferredTheme = RootLayout.RequestedTheme switch
+        UpdateTitleBarTheme();
+    }
+
+    private void UpdateTitleBarTheme()
+    {
+        var theme = RootLayout.RequestedTheme == ElementTheme.Default ? RootLayout.ActualTheme : RootLayout.RequestedTheme;
+        AppWindow.TitleBar.PreferredTheme = theme switch
         {
             ElementTheme.Light => TitleBarTheme.Light,
             ElementTheme.Dark => TitleBarTheme.Dark,
@@ -80,6 +127,14 @@ public sealed partial class MainWindow : Window
         if (args.SelectedItem is not NavigationViewItem { Tag: string tag })
         {
             return;
+        }
+
+        if (ContentHost.Content is not null && ContentHost.ContentTransitions is not { Count: > 0 })
+        {
+            ContentHost.ContentTransitions = new TransitionCollection
+            {
+                new EntranceThemeTransition { FromHorizontalOffset = 18 },
+            };
         }
 
         ContentHost.Content = tag switch

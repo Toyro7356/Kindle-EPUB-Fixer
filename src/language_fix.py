@@ -130,7 +130,7 @@ def fix_language_tags(opf_path: str) -> bool:
         # 查找无命名空间的 language（某些非标准 EPUB）
         if dc_lang is None:
             for child in metadata:
-                if child.tag == "language" or child.tag.endswith("}language"):
+                if isinstance(child.tag, str) and (child.tag == "language" or child.tag.endswith("}language")):
                     dc_lang = child
                     break
 

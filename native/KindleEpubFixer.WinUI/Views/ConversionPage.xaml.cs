@@ -68,6 +68,12 @@ public sealed partial class ConversionPage : UserControl
         RefreshOutputHint();
     }
 
+    internal void CancelForShutdown()
+    {
+        _cancellation?.Cancel();
+        _loginWindow?.Close();
+    }
+
     private void SourcePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || SourcePicker.SelectedIndex < 0)
@@ -584,8 +590,6 @@ public sealed partial class ConversionPage : UserControl
             item.Children.Add(buttons);
             content.Children.Add(new Border
             {
-                Padding = new Thickness(12),
-                CornerRadius = new CornerRadius(8),
                 Style = (Style)Application.Current.Resources["CardStyle"],
                 Child = item,
             });

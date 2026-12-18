@@ -28,7 +28,8 @@ from .image_fix import convert_webp_images, update_html_css_webp_refs, update_op
 from .language_fix import fix_language_tags
 from .ncx_fix import fix_ncx_parent_navpoints
 from .opf_sanitize import fix_spine_direction_for_novel, remove_stale_encryption_xml, sanitize_opf_for_kindle
-from .script_remove import remove_known_helper_scripts, remove_scripts_from_book
+from .resource_fix import repair_local_asset_references
+from .script_remove import remove_known_helper_scripts
 from .svg_fix import convert_svg_pages_to_img, remove_stale_svg_properties
 from .utils import LogCallback, _default_log
 from .vertical_fix import fix_vertical_writing_mode
@@ -41,7 +42,6 @@ class ProcessingPlan:
     has_kobo_markers: bool
     run_novel_compat_repairs: bool
     run_reflow_repairs: bool
-    run_source_specific_cleanup: bool
 
 
 @contextmanager
@@ -81,19 +81,16 @@ def resolve_output_path(epub_path: str, output_path: Optional[str] = None) -> st
 def _apply_safe_repairs(
     temp_dir: str,
     opf_path: str,
-    book_type: str,
-    preserve_layout: bool,
+    plan: ProcessingPlan,
     log: LogCallback,
 ) -> None:
+    book_type = plan.book_type
+    preserve_layout = plan.preserve_layout
     mapping = convert_webp_images(opf_path)
     if mapping:
         log(f"Converted {len(mapping)} WebP images")
         update_opf_webp_refs(opf_path, mapping)
         update_html_css_webp_refs(opf_path, mapping)
-
-    helper_cleanup = remove_known_helper_scripts(opf_path)
-    if helper_cleanup:
-        log(f"Removed {helper_cleanup} known helper script artifacts")
 
     if remove_stale_encryption_xml(temp_dir):
         log("Removed stale encryption metadata with missing encrypted resources")
@@ -101,6 +98,12 @@ def _apply_safe_repairs(
     fixed_count = fix_html_structure(opf_path)
     if fixed_count:
         log(f"Fixed HTML structure in {fixed_count} documents")
+
+    helper_cleanup = remove_known_helper_scripts(
+        opf_path, include_kobo=plan.has_kobo_markers and not preserve_layout
+    )
+    if helper_cleanup:
+        log(f"Removed {helper_cleanup} known helper script artifacts")
 
     sc_fixed = fix_self_closing_tags(opf_path)
     if sc_fixed:
@@ -113,6 +116,10 @@ def _apply_safe_repairs(
     # do not accidentally stay on the wrong font family bucket.
     if fix_language_tags(opf_path):
         log("Updated language metadata from book content")
+
+    resource_fixed = repair_local_asset_references(opf_path)
+    if resource_fixed:
+        log(f"Repaired {resource_fixed} unambiguous local resource references")
 
     cover_fixed = fix_cover_image_references(opf_path, Path(temp_dir).resolve())
     if cover_fixed:
@@ -189,20 +196,6 @@ def _apply_font_repairs(
     )
 
 
-def _apply_source_specific_cleanup(
-    opf_path: str,
-    has_kobo_markers: bool,
-    preserve_layout: bool,
-    log: LogCallback,
-) -> None:
-    if not has_kobo_markers or preserve_layout:
-        return
-
-    script_removed = remove_scripts_from_book(opf_path)
-    if script_removed:
-        log(f"Removed script markup from {script_removed} documents")
-
-
 def _build_processing_plan(book_type: str, profile: BookProfile) -> ProcessingPlan:
     return ProcessingPlan(
         book_type=book_type,
@@ -210,7 +203,6 @@ def _build_processing_plan(book_type: str, profile: BookProfile) -> ProcessingPl
         has_kobo_markers=profile.has_kobo_adobe_markers,
         run_novel_compat_repairs=(book_type == "novel"),
         run_reflow_repairs=(not profile.preserve_layout),
-        run_source_specific_cleanup=(profile.has_kobo_adobe_markers and not profile.preserve_layout),
     )
 
 
@@ -243,7 +235,7 @@ def process_files(
     if plan.has_kobo_markers:
         log("Adobe Adept / Kobo markers detected")
 
-    _apply_safe_repairs(temp_dir, opf_path, plan.book_type, plan.preserve_layout, log)
+    _apply_safe_repairs(temp_dir, opf_path, plan, log)
     if plan.run_novel_compat_repairs:
         _apply_novel_compat_repairs(opf_path, plan.book_type, log)
     _apply_font_repairs(
@@ -260,14 +252,6 @@ def process_files(
             plan.preserve_layout,
             log,
         )
-    if plan.run_source_specific_cleanup:
-        _apply_source_specific_cleanup(
-            opf_path,
-            plan.has_kobo_markers,
-            plan.preserve_layout,
-            log,
-        )
-
     return plan.book_type
 
 

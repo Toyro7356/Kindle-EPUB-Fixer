@@ -35,9 +35,9 @@
                     </StackPanel>
                 </Border>
 
-                <Expander x:Name="AccountSettings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <Expander x:Name="AccountSettings" Style="{StaticResource CardExpanderStyle}" AutomationProperties.LabeledBy="{Binding ElementName=LoginTitle}">
                     <Expander.Header>
-                        <StackPanel Spacing="3">
+                        <StackPanel Style="{StaticResource ExpanderHeaderStyle}">
                             <TextBlock x:Name="LoginTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                             <TextBlock x:Name="LoginHint" Style="{StaticResource SecondaryTextStyle}" />
                         </StackPanel>
@@ -62,7 +62,10 @@
                 <TextBlock x:Name="StatusText" Style="{StaticResource SecondaryTextStyle}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
                 <ProgressBar x:Name="Progress" IsIndeterminate="True" Visibility="Collapsed" />
                 <InfoBar x:Name="ResultBar" IsOpen="False" IsClosable="True" />
-                <Expander x:Name="LogPanel" Header="转制日志" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+                <Expander x:Name="LogPanel" Style="{StaticResource CardExpanderStyle}" Visibility="Collapsed" AutomationProperties.Name="转制日志">
+                    <Expander.Header>
+                        <TextBlock Text="转制日志" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    </Expander.Header>
                     <StackPanel Spacing="8">
                         <Button x:Name="CopyLogButton" Content="复制日志" Click="CopyLog_Click" IsEnabled="False" />
                         <ScrollViewer MaxHeight="260" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">

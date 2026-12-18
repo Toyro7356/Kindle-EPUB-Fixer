@@ -6,6 +6,32 @@ All notable changes are documented here.
 
 ## [Unreleased]
 
+## [3.0.0-beta2] - 2026-12-18
+
+### Android
+
+- 图标可选彩色或单色线稿。修正线稿的轮廓、明暗和裁切，改善开屏到首页的衔接。切换图标时保留当前页面。
+- 支持预览和自定义主题色。桌面线稿随应用切换深浅，支持系统动态配色，自定义色匹配最近的内置色系。开启系统主题图标后由桌面配色，部分桌面可能延迟刷新。
+- Choose a color or line-art icon and preview both light and dark themes. The launcher uses system colors or a matching built-in palette. Switching icons keeps the current screen open.
+
+### Windows
+
+- 安装和更新窗口改用原生 WinUI 3，改进高分屏文字、标题栏图标、圆角、选项间距和进度条。安装、重试和完成状态的过渡遵循系统动画设置。
+- 修正启动闪烁，恢复上次关闭时的窗口位置、大小和最大化状态。侧栏伸缩时固定内容右边缘，统一导航按钮尺寸，补齐页面切换动画。
+- 调整文件列表、批量操作和设置界面。强调色跟随 Windows，保留跟随系统、浅色和深色模式。
+- The native WinUI 3 installer improves text rendering, controls and transitions. The app restores window placement, keeps the right edge steady during sidebar animations and uses the Windows accent color.
+
+### EPUB 修复 / EPUB repairs
+
+- 修复可唯一确定的本地图片、样式表和字体路径，以及单图封面中的 SVG 引用。保留链接参数、片段、CSS 注释和无法确定的引用。
+- 修复 XML 声明前的异常字符和包含注释的语言元数据。缩小脚本清理范围，保留作品的其他交互脚本和事件。
+- Repair unambiguous local asset paths, SVG cover references and damaged XML declarations. Preserve unrelated scripts, event handlers, CSS comments and ambiguous links.
+
+### 升级 / Upgrade
+
+- Android 公开签名版 Beta 1 可直接覆盖升级到 Beta 2，版本代码从 3 升至 4。Windows 可直接运行新版安装包更新。
+- Install Beta 2 over the signed Beta 1 APK or run the Windows installer to update in place.
+
 ## [3.0.0-beta1] - 2026-12-17
 
 ### Android

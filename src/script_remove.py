@@ -1,7 +1,7 @@
-import os
 import posixpath
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 import lxml.etree as etree
 
@@ -9,188 +9,132 @@ from .constants import NS_OPF, NS_XHTML
 from .epub_io import opf_dir
 from .utils import write_xhtml_doc
 
-KNOWN_HELPER_SCRIPT_NAMES = {
-    "script.js",
-    "notereplace.js",
-    "torich-1.0.js",
-}
+
+def _local_path(reference: str) -> str:
+    path = unquote(re.split(r"[?#]", reference, maxsplit=1)[0]).replace("\\", "/")
+    if ":" in path or path.startswith("/") or "\0" in path:
+        return ""
+    return posixpath.normpath(path) if path else ""
 
 
-def _is_known_helper_script(src: str) -> bool:
-    name = Path(src).name.lower()
-    return name in KNOWN_HELPER_SCRIPT_NAMES or name.startswith("jquery-")
+def _is_helper_file(path: Path, item_id: str, include_kobo: bool) -> bool:
+    name = path.name.lower()
+    if re.fullmatch(r"_{8,}(?:_\d+)?", path.stem):
+        name = item_id.lower()
+    if name in {"notereplace.js", "torich-1.0.js"} or (include_kobo and name == "kobo.js"):
+        return True
+    if not path.is_file() or path.stat().st_size > 256 * 1024:
+        return False
+    content = path.read_bytes()
+    if not content.removeprefix(b"\xef\xbb\xbf").strip():
+        return True
+    if name == "script.js":
+        return all(marker in content for marker in (
+            b"document.onreadystatechange", b"querySelectorAll", b"webkitAnimationend", b"change",
+        ))
+    return name.startswith("jquery-") and b"jquery" in content[:256].lower()
 
 
-def _looks_sanitized_script_href(href: str) -> bool:
-    stem = Path(href).stem
-    return bool(re.fullmatch(r"_{8,}(?:_\d+)?", stem))
-
-
-def _resolve_relative_href(base_href: str, href: str) -> str:
-    base_dir = posixpath.dirname(base_href.replace("\\", "/"))
-    return posixpath.normpath(posixpath.join(base_dir, href.replace("\\", "/")))
-
-
-def remove_known_helper_scripts(opf_path: str) -> int:
-    base_dir = Path(opf_dir(opf_path))
-    tree = etree.parse(opf_path)
-    root = tree.getroot()
-    ns = {"opf": NS_OPF}
-    manifest = root.find(f"{{{NS_OPF}}}manifest")
-    items = tree.xpath(
-        "//opf:manifest/opf:item[@media-type='application/xhtml+xml']",
-        namespaces=ns,
+def _is_edge_image_fallback(script: etree._Element) -> bool:
+    code = (script.text or "").strip()
+    return (
+        code.startswith('if(navigator.userAgent.toLowerCase().match("edge")){')
+        and code.endswith("}}}")
+        and code.count("{") == 4
+        and "document.onreadystatechange" in code
+        and "change-image-show" in code
     )
 
-    helper_hrefs: set[str] = set()
-    if manifest is not None:
-        for item in manifest.findall(f"{{{NS_OPF}}}item"):
-            item_id = item.get("id") or ""
-            href = item.get("href") or ""
-            media_type = (item.get("media-type") or "").lower()
-            if "javascript" in media_type or href.lower().endswith(".js"):
-                if _is_known_helper_script(href) or (
-                    _is_known_helper_script(item_id) and _looks_sanitized_script_href(href)
-                ):
-                    helper_hrefs.add(href.replace("\\", "/"))
 
-    fixed_docs = 0
-    cleaned_items: set[str] = set()
-    for item in items:
-        href = item.get("href") or ""
-        href_name = Path(href).name.lower()
-        file_path = base_dir / href.replace("/", os.sep)
-        if not file_path.exists():
-            continue
-        try:
-            doc = etree.parse(str(file_path))
-        except etree.XMLSyntaxError:
-            continue
-
-        modified = False
-        for script in list(doc.getroot().iter(f"{{{NS_XHTML}}}script")):
-            src = (script.get("src") or "").replace("\\", "/")
-            remove_script = False
-            if src and _is_known_helper_script(src):
-                remove_script = True
-            if src and _resolve_relative_href(href, src) in helper_hrefs:
-                remove_script = True
-            if href_name in {"navigation-documents.xhtml", "navigation-toc.xhtml", "toc.xhtml", "toc.html", "toc.htm"}:
-                remove_script = True
-            if remove_script:
-                parent = script.getparent()
-                if parent is not None:
-                    parent.remove(script)
-                    modified = True
-
-        if modified:
-            for elem in doc.getroot().iter():
-                for attr in list(elem.attrib):
-                    if attr.startswith("on"):
-                        elem.attrib.pop(attr)
-
-        if modified:
-            write_xhtml_doc(doc, file_path)
-            fixed_docs += 1
-            cleaned_items.add(href.replace("\\", "/"))
-
-    removed_manifest_items = 0
-    if manifest is not None and helper_hrefs:
-        for item in list(manifest.findall(f"{{{NS_OPF}}}item")):
-            item_id = item.get("id") or ""
-            href = (item.get("href") or "").replace("\\", "/")
-            remove_item = href in helper_hrefs or _is_known_helper_script(href)
-            remove_item = remove_item or (
-                _is_known_helper_script(item_id) and _looks_sanitized_script_href(href)
-            )
-            if remove_item:
-                manifest.remove(item)
-                removed_manifest_items += 1
-                continue
-            if href in cleaned_items:
-                props = (item.get("properties") or "").split()
-                if "scripted" in props:
-                    props = [part for part in props if part != "scripted"]
-                    if props:
-                        item.set("properties", " ".join(props))
-                    else:
-                        item.attrib.pop("properties", None)
-
-    deleted_files = 0
-    helper_paths = {base_dir / href.replace("/", os.sep) for href in helper_hrefs}
-    for js_path in base_dir.rglob("*.js"):
-        if _is_known_helper_script(js_path.name) or js_path in helper_paths:
-            try:
-                js_path.unlink()
-                deleted_files += 1
-            except OSError:
-                pass
-
-    if fixed_docs or removed_manifest_items or deleted_files:
-        tree.write(opf_path, encoding="utf-8", xml_declaration=True)
-
-    return fixed_docs + removed_manifest_items + deleted_files
+def _remove_element(element: etree._Element) -> None:
+    parent = element.getparent()
+    previous = element.getprevious()
+    if element.tail:
+        if previous is None:
+            parent.text = (parent.text or "") + element.tail
+        else:
+            previous.tail = (previous.tail or "") + element.tail
+    parent.remove(element)
 
 
-def remove_scripts_from_book(opf_path: str) -> int:
+def remove_known_helper_scripts(opf_path: str, *, include_kobo: bool = False) -> int:
     base_dir = Path(opf_dir(opf_path))
     tree = etree.parse(opf_path)
-    ns = {"opf": NS_OPF}
     manifest = tree.getroot().find(f"{{{NS_OPF}}}manifest")
-    items = tree.xpath(
-        "//opf:manifest/opf:item[@media-type='application/xhtml+xml']",
-        namespaces=ns,
-    )
-    fixed = 0
+    if manifest is None:
+        return 0
+    items = manifest.findall(f"{{{NS_OPF}}}item")
+    helpers = set()
     for item in items:
-        href = item.get("href")
-        if not href:
+        href = _local_path(item.get("href", ""))
+        if not href or href.startswith("../"):
             continue
-        file_path = base_dir / href.replace("/", os.sep)
-        if not file_path.exists():
+        if "javascript" not in item.get("media-type", "").lower() and not href.lower().endswith(".js"):
+            continue
+        if _is_helper_file(base_dir / href, item.get("id", ""), include_kobo):
+            helpers.add(href)
+
+    changed = 0
+    updated_manifest = False
+    script_tag = f"{{{NS_XHTML}}}script"
+    for item in items:
+        href = _local_path(item.get("href", ""))
+        if href in helpers:
+            manifest.remove(item)
+            updated_manifest = True
+            changed += 1
+            continue
+        if item.get("media-type") != "application/xhtml+xml" or not href:
+            continue
+        path = base_dir / href
+        if not path.is_file():
             continue
         try:
-            doc = etree.parse(str(file_path))
+            doc = etree.parse(str(path))
         except etree.XMLSyntaxError:
             continue
-
         root = doc.getroot()
         modified = False
+        for script in list(root.iter(script_tag)):
+            source = script.get("src")
+            if source:
+                local = _local_path(source)
+                if not local:
+                    continue
+                resolved = posixpath.normpath(posixpath.join(posixpath.dirname(href), local))
+                is_navigation = "nav" in item.get("properties", "").split() or path.name.lower() in {
+                    "navigation-documents.xhtml", "navigation-toc.xhtml", "toc.xhtml", "toc.html", "toc.htm",
+                }
+                name = posixpath.basename(local).lower()
+                kobo = name == "kobo.js" and (include_kobo or is_navigation)
+                missing_note_helper = (
+                    name == "notereplace.js" and not resolved.startswith("../")
+                    and not (base_dir / resolved).is_file()
+                )
+                if resolved not in helpers and not kobo and not missing_note_helper:
+                    continue
+            elif not _is_edge_image_fallback(script):
+                continue
+            _remove_element(script)
+            modified = True
+        if not modified:
+            continue
+        write_xhtml_doc(doc, path)
+        changed += 1
+        props = item.get("properties", "").split()
+        if "scripted" in props and not root.xpath("//*[local-name()='script'] | //@*[starts-with(name(), 'on')]"):
+            props.remove("scripted")
+            if props:
+                item.set("properties", " ".join(props))
+            else:
+                item.attrib.pop("properties", None)
+            updated_manifest = True
 
-        for script in list(root.iter(f"{{{NS_XHTML}}}script")):
-            parent = script.getparent()
-            if parent is not None:
-                parent.remove(script)
-                modified = True
-
-        for elem in root.iter():
-            for attr in list(elem.attrib.keys()):
-                if attr.startswith("on"):
-                    elem.attrib.pop(attr)
-                    modified = True
-
-        if modified:
-            write_xhtml_doc(doc, file_path)
-            fixed += 1
-
-    script_items = []
-    if manifest is not None:
-        script_items = manifest.xpath(
-            "//opf:manifest/opf:item[contains(@media-type,'javascript') or contains(@href,'.js')]",
-            namespaces=ns,
-        )
-        for si in script_items:
-            manifest.remove(si)
-
-    deleted_js = 0
-    for js_path in base_dir.rglob("*.js"):
-        try:
-            js_path.unlink()
-            deleted_js += 1
-        except OSError:
-            pass
-
-    if fixed or script_items or deleted_js:
+    for href in helpers:
+        path = base_dir / href
+        if path.is_file():
+            path.unlink()
+            changed += 1
+    if updated_manifest:
         tree.write(opf_path, encoding="utf-8", xml_declaration=True)
-
-    return fixed
+    return changed

@@ -6,10 +6,10 @@
     <RootNamespace>KindleEpubFixer.WinUI</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>3.0.0-beta1</Version>
+    <Version>3.0.0-beta2</Version>
     <AssemblyVersion>3.0.0.0</AssemblyVersion>
-    <FileVersion>3.0.0.1</FileVersion>
-    <InformationalVersion>3.0.0-beta1</InformationalVersion>
+    <FileVersion>3.0.0.2</FileVersion>
+    <InformationalVersion>3.0.0-beta2</InformationalVersion>
     <Product>Kindle EPUB Fixer</Product>
     <Authors>Kindle EPUB Fixer</Authors>
     <Company>Kindle EPUB Fixer</Company>
@@ -30,6 +30,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Assets\app*.ico;Assets\app*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\app*.ico;Assets\app*.png" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
   </ItemGroup>
 </Project>

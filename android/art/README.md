@@ -1,35 +1,26 @@
 # 图标资源
 
-默认图标为「夏日来信」。Android 启动器的五款彩色图标可在设置中切换，系统单色图标共用一张阅读头像矢量图。普通应用构建直接使用已导出的资源。
+![彩色原图、线稿叠加校对、浅色线稿和深色线稿](portraits.png)
 
-| 样式 | 资源目录 |
-| --- | --- |
-| 夏日来信（默认） | `smile` |
-| 薄荷书页 | `aqua` |
-| 樱夜物语 | `sakura` |
-| 星夜银蓝 | `midnight` |
-| 栗色书签 | `berry` |
+从左至右为彩色、叠图校对、浅底线稿和深底线稿。应用只提供彩色和单色线稿两种选项。
 
-## 跨平台使用
+## Android
 
-仓库内 `smile/original.png` 是移除元数据后的 1254 × 1254 原画。`smile/alpha.png` 是同尺寸灰度蒙版，白色保留人物和书本，黑色替换背景。2048 像素档由原画重采样。其他四款在独立素材包中保留 2048 像素底图。
+彩色图标使用「夏日来信」。`smile/original.png` 是 1254 × 1254 原画，`smile/alpha.png` 是同尺寸的前景蒙版。导出工具对浅色、深色各生成一套人物、背景和应用内头像。
 
-Android 为浅色和深色分别导出前景与背景。默认图标的彩色层不预裁圆角，启动器自行选择形状。Windows 的 `app.ico` 和 `app-dark.ico` 各含 16 至 256 像素的 20 个图像。小图使用 32 位位图并对人脸单独取景，大图使用 PNG。标题栏使用对应的 64 像素透明 PNG。
+两张 576 × 576 的透明蒙版放在 `app/src/main/res/drawable-nodpi/`。浅色版 `reader_ink.png` 的不透明区域表示线条。深色版 `reader_ink_night.png` 用透明度表示受光强度，让瞳孔、睫毛和轮廓保持深色。应用内按明暗模式选择蒙版，使用当前 Material 3 主题色着色。深色模式以头发和脸颊为取色参考，头发保留主题色，脸颊使用同色系的浅色。`nightInkFilter` 只调整 RGB，保留原始透明度和线宽。
 
-`light/` 和 `dark/` 各含 26 档透明圆角 PNG，边长依次为 16、20、24、28、32、36、40、44、48、60、64、72、80、96、128、144、150、180、192、256、310、384、512、768、1024 和 2048 像素。需要自行裁切时使用 `square-2048.png`。每个主题的 `adaptive/` 下提供 432 像素的 `face.png` 和 `back.png`，画布对应 108 dp，预留启动器蒙版和动效边距。单色矢量文件为 `ic_launcher_mono.xml`。
+![五种自定义主题色在浅色和深色模式下的应用内线稿](ink-palettes.png)
 
-根目录 GitHub README 的用法示例，可将两张预览图替换为所选款式对应主题的 `reader-256.png`。
+桌面图标的 108 dp 画布中央放置 72 dp 的画面。彩色资源在四边各延展 18 dp，线稿通过 XML 的 16.67% 留白匹配这一取景。Gradle 的 `LauncherIcons` 为系统色、12 个色相和中性色分别生成独立的浅色、深色自适应图标。应用切换主题或收到系统配置变化时只更新发生变化的桌面入口。`ic_launcher_mono.xml` 通过 `launcher_ink_mask` 选择明暗蒙版，系统主题图标由桌面着色。设备测试覆盖取景、眼睛明暗和入口切换。
 
-```html
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="android/art/reader-dark.png">
-  <img src="android/art/reader-light.png" width="112" height="112" alt="Kindle EPUB Fixer">
-</picture>
-```
+## Windows
 
-## 本地重新导出
+`app.ico` 和 `app-dark.ico` 各含 16 至 256 像素的 20 档图像。小图使用 32 位位图并对人脸单独取景，大图使用 PNG。标题栏使用 64 像素透明 PNG。安装器会复制一份带内容哈希的图标，供快捷方式和卸载列表使用。
 
-在仓库根目录运行以下命令，生成默认图标的多尺寸素材，并同步 Android、Windows 和两个 README 的资源。使用 `--input` 指定解压后的五款素材目录可重新导出全部款式，单独更新某款可再加 `--design aqua`。
+## 重新导出
+
+在仓库根目录执行下列命令，可重新生成彩色资源、Windows 图标和 README 头像。线稿为独立的透明图层，不会被覆盖。
 
 ```powershell
 python -m pip install Pillow resvg-py

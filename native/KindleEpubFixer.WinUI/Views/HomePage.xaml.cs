@@ -33,6 +33,8 @@ public sealed partial class HomePage : UserControl
 
     public HomePageViewModel ViewModel { get; } = new();
 
+    internal void CancelForShutdown() => _cancellation?.Cancel();
+
     public void RefreshOutputHint()
     {
         var directory = _window.Settings.DefaultOutputDirectory;
@@ -64,7 +66,7 @@ public sealed partial class HomePage : UserControl
         if (_cancellation is null && e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
-            e.DragUIOverride.Caption = "添加到 EPUB 队列";
+            e.DragUIOverride.Caption = "添加到修复列表";
         }
     }
 
@@ -105,7 +107,7 @@ public sealed partial class HomePage : UserControl
         DismissResult();
         if (added < candidates.Length)
         {
-            ShowResult("部分文件未加入队列", "只接受尚未加入队列的 EPUB 文件。", InfoBarSeverity.Informational);
+            ShowResult("已跳过部分文件", "只能添加列表中尚未包含的 EPUB 文件。", InfoBarSeverity.Informational);
         }
         UpdateQueue();
     }
@@ -376,7 +378,7 @@ public sealed partial class HomePage : UserControl
         var targets = selected ? TaskList.SelectedItems.OfType<EpubTask>().ToArray() : [task];
         var remove = new MenuFlyoutItem
         {
-            Text = targets.Length > 1 ? $"移除所选 {targets.Length} 项" : "移出队列",
+            Text = targets.Length > 1 ? $"移除所选 {targets.Length} 本" : "从列表移除",
             Icon = new SymbolIcon(Symbol.Remove),
             IsEnabled = _cancellation is null,
         };
@@ -438,15 +440,16 @@ public sealed partial class HomePage : UserControl
         var count = ViewModel.Tasks.Count;
         var selected = TaskList.SelectedItems.Count;
         var running = _cancellation is not null;
-        QueueTitle.Text = count == 0 ? "文件队列" : $"文件队列（{count}）";
-        if (selected > 0)
+        ListSummary.Text = selected switch
         {
-            QueueTitle.Text += $" · 已选 {selected}";
-        }
+            0 => count == 0 ? string.Empty : $"共 {count} 本",
+            _ when selected == count => $"已全选 {count} 本",
+            _ => $"已选 {selected} 本，共 {count} 本",
+        };
         EmptyState.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
         TaskList.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         AddButton.IsEnabled = !running;
-        SelectAllButton.Content = count > 0 && selected == count ? "取消全选" : "全选";
+        SelectAllButton.Label = count > 0 && selected == count ? "取消全选" : "全选";
         SelectAllButton.IsEnabled = count > 0 && !running;
         RemoveButton.IsEnabled = selected > 0 && !running;
         ClearButton.IsEnabled = count > 0 && !running;

@@ -1,6 +1,5 @@
 package com.toyro7356.kindleepubfixer.ui
 
-import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -73,10 +72,8 @@ fun SettingsPage(
                 ChoicePicker(ThemeMode.entries, options.theme, ThemeMode::label) { theme ->
                     library.settings { it.copy(theme = theme) }
                 }
-                if (Build.VERSION.SDK_INT >= 31) {
-                    ToggleRow("动态配色", "使用系统壁纸的配色", options.dynamic) { useDynamic ->
-                        library.settings { it.copy(dynamic = useDynamic) }
-                    }
+                ThemeColorRow(options) { followSystem, rgb ->
+                    library.settings { it.copy(dynamic = followSystem, seedRgb = rgb) }
                 }
                 Row(
                     Modifier.fillMaxWidth().clickable(enabled = !state.busy) { showIcons = true }
@@ -170,7 +167,7 @@ private fun PortraitPicker(current: Portrait, dismiss: () -> Unit, select: (Port
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Hint("图标跟随系统明暗切换。开启桌面主题图标后，系统会使用单色阅读头像。")
+                Hint("线稿跟随应用明暗和主题色。桌面使用最接近的内置色系，开启系统主题图标后由桌面配色。部分桌面会延迟刷新。")
             }
         },
         confirmButton = { TextButton(onClick = { select(selected) }, enabled = selected != current) { Text("应用") } },

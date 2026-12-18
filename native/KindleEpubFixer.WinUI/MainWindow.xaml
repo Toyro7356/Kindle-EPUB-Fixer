@@ -5,6 +5,15 @@
     Title="Kindle EPUB Fixer">
 
     <Grid x:Name="RootLayout">
+        <Grid.Resources>
+            <Style x:Key="NavigationIconStyle" TargetType="FontIcon">
+                <Setter Property="FontFamily" Value="{ThemeResource SymbolThemeFontFamily}" />
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="Width" Value="16" />
+                <Setter Property="Height" Value="16" />
+                <Setter Property="IsTextScaleFactorEnabled" Value="False" />
+            </Style>
+        </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -12,26 +21,53 @@
 
         <TitleBar x:Name="AppTitleBar" Title="Kindle EPUB Fixer" />
 
-        <NavigationView
-            x:Name="RootNav"
-            Grid.Row="1"
-            AlwaysShowHeader="False"
-            CompactModeThresholdWidth="0"
-            ExpandedModeThresholdWidth="900"
-            IsBackButtonVisible="Collapsed"
-            IsSettingsVisible="False"
-            OpenPaneLength="190"
-            PaneDisplayMode="Auto"
-            SelectionChanged="RootNav_SelectionChanged">
-            <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="HomeItem" Content="修复 EPUB" Icon="Repair" Tag="Repair" />
-                <NavigationViewItem Content="转制" Icon="Download" Tag="Conversion" />
-            </NavigationView.MenuItems>
-            <NavigationView.FooterMenuItems>
-                <NavigationViewItem x:Name="SettingsItem" Content="设置" Icon="Setting" Tag="Settings" />
-                <NavigationViewItem Content="关于" Icon="Help" Tag="About" />
-            </NavigationView.FooterMenuItems>
-            <ContentControl x:Name="ContentHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-        </NavigationView>
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
+            <NavigationView
+                x:Name="RootNav"
+                Grid.ColumnSpan="2"
+                AlwaysShowHeader="False"
+                CompactModeThresholdWidth="0"
+                ExpandedModeThresholdWidth="900"
+                IsBackButtonVisible="Collapsed"
+                IsSettingsVisible="False"
+                OpenPaneLength="190"
+                PaneDisplayMode="Auto"
+                SelectionChanged="RootNav_SelectionChanged">
+                <NavigationView.Resources>
+                    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
+                    <Thickness x:Key="NavigationViewContentGridBorderThickness">0</Thickness>
+                </NavigationView.Resources>
+                <NavigationView.MenuItems>
+                    <NavigationViewItem x:Name="HomeItem" Content="修复 EPUB" Tag="Repair">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE90F;" Style="{StaticResource NavigationIconStyle}" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem Content="转制" Tag="Conversion">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE896;" Style="{StaticResource NavigationIconStyle}" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                </NavigationView.MenuItems>
+                <NavigationView.FooterMenuItems>
+                    <NavigationViewItem x:Name="SettingsItem" Content="设置" Tag="Settings">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE713;" Style="{StaticResource NavigationIconStyle}" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem Content="关于" Tag="About">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE946;" Style="{StaticResource NavigationIconStyle}" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                </NavigationView.FooterMenuItems>
+            </NavigationView>
+            <Border x:Name="PaneSpace" Width="190" IsHitTestVisible="False" />
+            <Grid Grid.Column="1" x:Name="PageSurface" Background="{ThemeResource NavigationViewContentBackground}"
+                  BorderBrush="{ThemeResource NavigationViewContentGridBorderBrush}" BorderThickness="1,1,0,0"
+                  CornerRadius="8,0,0,0" AutomationProperties.LandmarkType="Main">
+                <ContentControl x:Name="ContentHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

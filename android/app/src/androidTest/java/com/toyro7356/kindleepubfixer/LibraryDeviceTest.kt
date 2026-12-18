@@ -1,10 +1,17 @@
 package com.toyro7356.kindleepubfixer
 
+import android.content.Intent
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.asAndroidColorFilter
 import androidx.core.content.ContextCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -16,6 +23,7 @@ import com.toyro7356.kindleepubfixer.model.Portrait
 import com.toyro7356.kindleepubfixer.model.RepairMode
 import com.toyro7356.kindleepubfixer.model.ThemeMode
 import com.toyro7356.kindleepubfixer.storage.BookStorage
+import com.toyro7356.kindleepubfixer.ui.nightInkFilter
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -52,7 +60,8 @@ class LibraryDeviceTest {
                 resultId = if (status == EpubStatus.COMPLETED) book.id else null)
         }
         val aliases = mapOf("仿宋" to "common/ZhuqueFangsong-Regular.ttf")
-        val options = Options(theme = ThemeMode.DARK, mode = RepairMode.ZIP, aliases = aliases)
+        val options = Options(theme = ThemeMode.DARK, mode = RepairMode.ZIP, aliases = aliases,
+            dynamic = false, seedRgb = 0x2951BA)
         storage.save(LibraryState(loaded = true, items = queue, options = options))
         val interrupted = File(root, "cache/tasks/old").apply { mkdirs() }
         val result = storage.restore()
@@ -85,23 +94,107 @@ class LibraryDeviceTest {
         assertEquals(setOf("0", "1"), storage.restore().books.map { it.file.readText() }.toSet())
     }
 
+    @Test fun systemColorsAreDefaultForFreshAndLegacySettings() = isolated { storage, root ->
+        assertTrue(storage.restore().options.dynamic)
+        val session = File(root, "library/library.json").apply { parentFile!!.mkdirs() }
+        session.writeText("""{"options":{"theme":"DARK","dynamic":false,"seedRgb":-1}}""")
+        val restored = storage.restore().options
+        assertTrue(restored.dynamic)
+        assertEquals(Options().seedRgb, restored.seedRgb)
+        assertEquals(ThemeMode.DARK, restored.theme)
+    }
+
+    @Test fun nightInkPreservesStrokeCoverageAndLeavesColorInTheHighlights() {
+        val mask = Bitmap.createBitmap(256, 1, Bitmap.Config.ARGB_8888)
+        for (alpha in 0..255) mask.setPixel(alpha, 0, Color.argb(alpha, 255, 255, 255))
+        val output = Bitmap.createBitmap(256, 1, Bitmap.Config.ARGB_8888)
+        val paint = android.graphics.Paint().apply {
+            colorFilter = nightInkFilter(ComposeColor(0xFF80DBC6)).asAndroidColorFilter()
+        }
+        Canvas(output).drawBitmap(mask, 0f, 0f, paint)
+        for (alpha in 0..255) assertEquals(alpha, Color.alpha(output.getPixel(alpha, 0)))
+        // With the default mint theme, the cheek is lighter than the hair but still tinted.
+        val hair = output.getPixel(173, 0)
+        val cheek = output.getPixel(230, 0)
+        assertTrue(Color.red(hair) in 126..130)
+        assertTrue(Color.red(cheek) in 180..210)
+        assertTrue(Color.green(cheek) > Color.red(cheek))
+    }
+
     @Test fun allPortraitsResolveInDayAndNightWithThemedLayers() {
         assertEquals(Portrait.SMILE, Options().portrait)
         assertEquals(R.mipmap.launcher_smile, context.applicationInfo.icon)
-        val icons = listOf(R.mipmap.launcher_aqua, R.mipmap.launcher_sakura, R.mipmap.launcher_smile,
-            R.mipmap.launcher_midnight, R.mipmap.launcher_berry)
-        assertEquals(Portrait.entries.size, icons.size)
         for (mode in listOf(Configuration.UI_MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES)) {
             val config = Configuration(context.resources.configuration).apply {
                 uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or mode
             }
             val theme = context.createConfigurationContext(config)
-            icons.forEach { id ->
+            val ink = if (mode == Configuration.UI_MODE_NIGHT_YES)
+                R.mipmap.launcher_ink_system_dark else R.mipmap.launcher_ink_system_light
+            listOf(R.mipmap.launcher_smile, ink).forEach { id ->
                 val icon = ContextCompat.getDrawable(theme, id) as AdaptiveIconDrawable
                 assertNotNull(icon.foreground)
                 assertNotNull(icon.background)
                 if (Build.VERSION.SDK_INT >= 33) assertNotNull(icon.monochrome)
+                if (id == ink) {
+                    val paper = icon.background.render(432).getPixel(216, 216)
+                    assertEquals(mode == Configuration.UI_MODE_NIGHT_YES, Color.red(paper) < 128)
+                    val foreground = icon.foreground.render(432)
+                    val line = (0 until 432).maxBy { Color.alpha(foreground.getPixel(it, 216)) }
+                    assertEquals(mode == Configuration.UI_MODE_NIGHT_YES, Color.red(foreground.getPixel(line, 216)) > 128)
+                    assertSameCrop(foreground, mode)
+                }
+                if (Build.VERSION.SDK_INT >= 33) assertSameCrop(icon.monochrome!!.render(432), mode)
             }
         }
+    }
+
+    @Test fun switchingPortraitLeavesOneLauncherAliasEnabled() {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName)
+        fun selected() = context.packageManager.queryIntentActivities(intent, 0).single().activityInfo
+        val original = (context.applicationContext as FixerApplication).library.state.value.options
+        try {
+            val light = Options(portrait = Portrait.INK, theme = ThemeMode.LIGHT)
+            Portrait.INK.select(context, light)
+            assertEquals(Portrait.INK, Portrait.current(context))
+            assertEquals(R.mipmap.launcher_ink_system_light, selected().icon)
+            val night = light.copy(theme = ThemeMode.DARK)
+            Portrait.INK.select(context, night)
+            assertEquals(R.mipmap.launcher_ink_system_dark, selected().icon)
+            val custom = night.copy(dynamic = false, seedRgb = 0xDD0040)
+            Portrait.INK.select(context, custom)
+            assertEquals(R.mipmap.launcher_ink_330_dark, selected().icon)
+            Portrait.INK.select(context, custom.copy(seedRgb = 0x808080))
+            assertEquals(R.mipmap.launcher_ink_neutral_dark, selected().icon)
+            Portrait.INK.select(context, light)
+            assertEquals(R.mipmap.launcher_ink_system_light, selected().icon)
+            Portrait.SMILE.select(context, light)
+            assertEquals(R.mipmap.launcher_smile, selected().icon)
+        } finally {
+            original.portrait.select(context, original)
+        }
+    }
+
+    private fun Drawable.render(size: Int) = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also {
+        setBounds(0, 0, size, size)
+        draw(Canvas(it))
+    }
+
+    // The color artwork occupies the center 288 px of the 432 px adaptive canvas.
+    private fun assertSameCrop(layer: Bitmap, mode: Int) {
+        val dark = mode == Configuration.UI_MODE_NIGHT_YES
+        val mask = if (dark) R.drawable.reader_ink_night else R.drawable.reader_ink
+        val ink = context.getDrawable(mask)!!.render(288)
+        var difference = 0L
+        for (y in 0 until 288) for (x in 0 until 288) {
+            difference += kotlin.math.abs(Color.alpha(ink.getPixel(x, y)) - Color.alpha(layer.getPixel(x + 72, y + 72)))
+        }
+        assertTrue("Line art shifted relative to the color layer", difference < 288 * 288 * 3)
+        // In both appearances the pupil must remain darker than the cheek after tinting.
+        fun brightness(x: Int, y: Int): Int {
+            val alpha = Color.alpha(layer.getPixel(x + 72, y + 72))
+            return if (dark) alpha else 255 - alpha
+        }
+        assertTrue("Inverted eye", brightness(141, 113) + 120 < brightness(166, 142))
     }
 }

@@ -9,6 +9,7 @@
 ```text
 dist/KindleEpubFixer.Setup.exe
 dist/KindleEpubFixer-<version>-Setup.exe
+dist/KindleEpubFixer-<version>-Setup.exe.sha256
 ```
 
 The installer embeds:
@@ -24,9 +25,15 @@ The installer embeds:
 - App assets and runtime files.
 - 应用资源和运行时文件。
 
-从 3.0.0-beta1 起，安装器、主程序和快捷方式使用同一套 16 至 256 像素的图标。应用窗口在浅色与深色主题之间切换时更新图标。Windows 资源管理器和已固定的快捷方式由系统缓存，可能稍后才刷新。详见[图标说明](../android/art/README.md)。
+安装器和主程序内嵌同一套 16 至 256 像素的图标。桌面、开始菜单快捷方式和卸载列表使用按图标内容命名的 ICO，更新后安装器通知资源管理器刷新。已有任务栏固定项由 Windows 管理，仍显示旧图时可取消固定并从开始菜单重新固定。详见[图标说明](../android/art/README.md)。
 
-The window follows the app theme. Windows shell shortcuts use the embedded multi-resolution icon.
+安装窗口使用原生 WinUI 3 标题栏、目录选择器、复选框和进度条。Windows 11 下由系统绘制窗口圆角和可用的云母背景。进入安装、更新、重试和完成页面时遵循 Windows 的动画设置。安装器随系统切换浅色和深色。
+
+The installer uses native WinUI 3 controls and follows Windows theme and animation settings. Windows 11 supplies rounded corners and Mica where available. Shortcuts and the installed apps list use a content-hashed copy of the multi-resolution icon.
+
+安装程序会将界面和依赖解压到本次运行独用的临时目录，退出时清理。安装器与客户端内容相同的运行库只打包一次。静默安装和卸载无需启动 WinUI 界面。
+
+The launcher extracts the setup UI into a temporary directory and removes it on exit. Identical runtime files are packaged once. Silent installation and removal run without loading the WinUI window.
 
 ## Behavior / 行为
 
@@ -35,9 +42,11 @@ The window follows the app theme. Windows shell shortcuts use the embedded multi
 - Uses `asInvoker`, so the default path does not require administrator rights.
 - 使用 `asInvoker`，默认路径不需要管理员权限。
 - Supports custom install folders, overwrite update, Start menu shortcut, optional desktop shortcut, and uninstall.
-- 支持自定义目录、覆盖更新、开始菜单快捷方式、可选桌面快捷方式和卸载。
+- 图形安装器自动识别旧安装位置和快捷方式。新安装请使用空目录。覆盖更新会关闭应用并替换原安装目录的全部内容。
 - App settings and user fonts live under `%LocalAppData%\KindleEpubFixer`.
 - 应用设置和用户字体保存在 `%LocalAppData%\KindleEpubFixer`。
+- Use `Get-FileHash -Algorithm SHA256` to compare the versioned installer with its release checksum.
+- 可通过 `Get-FileHash -Algorithm SHA256` 核对版本化安装包和发行页上的校验文件。
 
 ## Build / 构建
 

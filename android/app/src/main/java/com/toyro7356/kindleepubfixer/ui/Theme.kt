@@ -9,6 +9,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.materialkolor.rememberDynamicColorScheme
 import com.toyro7356.kindleepubfixer.model.Options
 import com.toyro7356.kindleepubfixer.model.Portrait
 import com.toyro7356.kindleepubfixer.model.ThemeMode
@@ -57,12 +58,20 @@ fun FixerTheme(options: Options, content: @Composable (Boolean) -> Unit) {
         ThemeMode.DARK -> true
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val context = LocalContext.current
-    val scheme = if (Build.VERSION.SDK_INT >= 31 && options.dynamic) {
-        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else if (dark) Night else Day
+    val scheme = fixerColors(options, dark)
     val typography = remember { Typography() }
     CompositionLocalProvider(LocalPortrait provides options.portrait, LocalNightMode provides dark) {
         MaterialTheme(colorScheme = scheme, typography = typography) { content(dark) }
+    }
+}
+
+@Composable
+internal fun fixerColors(options: Options, dark: Boolean): ColorScheme {
+    val context = LocalContext.current
+    return when {
+        !options.dynamic -> rememberDynamicColorScheme(seedColor = Color(0xFF000000 or options.seedRgb.toLong()), isDark = dark)
+        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dark -> Night
+        else -> Day
     }
 }

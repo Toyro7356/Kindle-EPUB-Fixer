@@ -2,6 +2,7 @@ package com.toyro7356.kindleepubfixer
 
 import android.app.Application
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
@@ -39,6 +40,11 @@ import org.json.JSONObject
 class FixerApplication : Application() {
     val library by lazy { Library(this) }
     val conversion by lazy { Conversion(library) }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        library.refreshIcon()
+    }
 }
 
 class Library(private val app: Application) {
@@ -55,6 +61,7 @@ class Library(private val app: Application) {
         worker.launch {
             try {
                 mutable.value = storage.restore()
+                refreshIcon()
             } catch (failure: Exception) {
                 mutable.value = LibraryState(loaded = true)
                 notice("无法恢复队列，请重新导入文件")
@@ -191,15 +198,32 @@ class Library(private val app: Application) {
 
     fun settings(transform: (Options) -> Options) {
         if (!state.value.loaded) return
+        val before = state.value.options
         mutable.update { it.copy(options = transform(it.options)) }
         worker.launch { persist() }
+        val after = state.value.options
+        if (before.theme != after.theme || before.dynamic != after.dynamic || before.seedRgb != after.seedRgb) {
+            refreshIcon()
+        }
+    }
+
+    fun refreshIcon() {
+        if (state.value.options.portrait != Portrait.INK) return
+        worker.launch {
+            val options = state.value.options
+            try {
+                options.portrait.select(app, options)
+            } catch (_: RuntimeException) {
+                notice("桌面图标未能同步，请稍后重新选择")
+            }
+        }
     }
 
     fun switchPortrait(portrait: Portrait) {
         if (state.value.busy || portrait == state.value.options.portrait) return
         worker.launch {
             try {
-                portrait.select(app)
+                portrait.select(app, state.value.options)
                 mutable.update { it.copy(options = it.options.copy(portrait = portrait)) }
                 notice("已更换为${portrait.title}，桌面可能稍后刷新")
             } catch (_: RuntimeException) {

@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.KindleEpubFixer.Launch" parent="Theme.KindleEpubFixer.Splash" />
+</resources>
