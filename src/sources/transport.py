@@ -8,6 +8,8 @@ import socket
 import threading
 import time
 from functools import partial
+from dataclasses import dataclass
+from collections.abc import Callable
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
@@ -97,13 +99,23 @@ def source_request(url: str, headers: dict, hosts: set[str], cookie: str, data=N
     return request
 
 
+@dataclass(frozen=True)
+class NetworkPolicy:
+    virtual_dns: bool = False
+    check_active: Callable[[], None] | None = None
+    download_limit: int = MAX_DOWNLOAD_BYTES
+
+    def opener(self, hosts):
+        return source_opener(virtual_hosts=frozenset(hosts) if self.virtual_dns else frozenset())
+
+
 class DownloadBudget:
     """One client per conversion, shared by concurrent chapter workers."""
 
-    def __init__(self):
-        self.remaining = MAX_DOWNLOAD_BYTES
+    def __init__(self, policy: NetworkPolicy = NetworkPolicy()):
+        self.remaining = min(MAX_DOWNLOAD_BYTES, policy.download_limit)
         self.lock = threading.Lock()
-        self.check_active = None
+        self.check_active = policy.check_active
 
     def fetch(self, opener, request: Request, timeout: float) -> bytes:
         if self.check_active is not None:

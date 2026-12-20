@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the Python repair backend used by the native WinUI frontend."""
 
+import argparse
 import os
 import subprocess
 import sys
@@ -8,13 +9,15 @@ import sys
 from src import __version__
 
 
-def build() -> None:
+def build(layout: str = "onefile", output: str = "dist") -> None:
     project_root = os.path.dirname(os.path.abspath(__file__))
     cmd = [
         sys.executable,
         "-m",
         "PyInstaller",
-        "--onefile",
+        "--" + layout,
+        "--distpath",
+        output,
         "--console",
         "--name",
         "KindleEpubFixer.Backend",
@@ -34,8 +37,12 @@ def build() -> None:
     print("Running:", " ".join(cmd))
     subprocess.check_call(cmd)
     print(f"\nBackend build finished. Version: {__version__}")
-    print("Output: dist/KindleEpubFixer.Backend.exe")
+    print(f"Output: {output} ({layout})")
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--layout", choices=("onefile", "onedir"), default="onefile")
+    parser.add_argument("--output", default="dist")
+    args = parser.parse_args()
+    build(args.layout, args.output)

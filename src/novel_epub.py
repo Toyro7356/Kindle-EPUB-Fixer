@@ -22,7 +22,9 @@ from typing import Optional
 import lxml.etree as etree
 from .image_codec import first_frame_jpeg, is_animated_gif
 
-from .epub_validator import validate_epub
+from .epub_io import resource_compression
+from .task_context import work_root
+from .epub_validator import ValidationIssue, report_validation, validate_epub
 from .novel_html import fragment
 from .novel_source import NovelAsset, NovelBook, NovelChapter
 from .utils import LogCallback, _default_log
@@ -176,7 +178,7 @@ def _normalise_image_asset(asset: NovelAsset) -> NovelAsset:
 
 @contextmanager
 def _temporary_work_dir():
-    temp_root = Path(os.environ.get("KINDLE_EPUB_FIXER_TEMP_DIR") or tempfile.gettempdir())
+    temp_root = work_root()
     temp_root.mkdir(parents=True, exist_ok=True)
     temp_dir = temp_root / f"novel-epub-{uuid.uuid4().hex}"
     temp_dir.mkdir()
@@ -187,13 +189,17 @@ def _temporary_work_dir():
 
 
 class KindleNovelEpubConverter:
-    def __init__(self, log: LogCallback = _default_log) -> None:
+    def __init__(self, log: LogCallback = _default_log, *, on_validation=None, check_active=None) -> None:
         self.log = log
+        self.on_validation = on_validation
+        self.check_active = check_active
 
     def convert(self, book: NovelBook, options: EpubConversionOptions) -> str:
         content_chapters = [chapter for chapter in book.chapters if not chapter.is_volume]
         if not content_chapters:
             raise RuntimeError("No readable chapters were provided by the source reader")
+        for missing_title in book.missing_chapters:
+            self.log(f"[Validation Error] Missing chapter: {missing_title}")
 
         output_path = self.resolve_output_path(book, options)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -203,7 +209,13 @@ class KindleNovelEpubConverter:
             self._write_epub_tree(book, root)
             explicit = options.output_path and Path(options.output_path) == output_path
             if explicit:
-                self._zip_epub(root, output_path)
+                with tempfile.NamedTemporaryFile(dir=output_path.parent, delete=False) as stream:
+                    temporary = Path(stream.name)
+                try:
+                    self._zip_epub(root, temporary)
+                    temporary.replace(output_path)
+                finally:
+                    temporary.unlink(missing_ok=True)
             else:
                 # Reserve the actual destination atomically, including other batches.
                 for number in count(1):
@@ -222,13 +234,15 @@ class KindleNovelEpubConverter:
                     break
 
         if options.validate_output:
-            issues = validate_epub(str(output_path), "novel")
-            if issues:
-                self.log("[Validation Warning] Output EPUB has issues:")
-                for issue in issues:
-                    self.log(f"  - {issue}")
-            else:
-                self.log("Output EPUB validation passed")
+            try:
+                issues = validate_epub(str(output_path), "novel", expected_chapters=[entry.title for entry in content_chapters])
+            except Exception as exc:
+                if not self.on_validation:
+                    raise
+                issues = [ValidationIssue(f"Validation raised an exception: {exc}")]
+            if self.on_validation:
+                self.on_validation(issues)
+            report_validation(issues, self.log)
 
         return str(output_path)
 
@@ -294,6 +308,8 @@ class KindleNovelEpubConverter:
         volume_index = 0
         current_nav = nav_items
         for entry in book.chapters:
+            if self.check_active:
+                self.check_active()
             if entry.is_volume:
                 volume_index += 1
                 item_id = f"volume-{volume_index:04d}"
@@ -564,10 +580,12 @@ class KindleNovelEpubConverter:
         with zipfile.ZipFile(epub_path, "w") as zf:
             zf.write(root / "mimetype", "mimetype", compress_type=zipfile.ZIP_STORED)
             for path in sorted(root.rglob("*")):
+                if self.check_active:
+                    self.check_active()
                 if path.name == "mimetype" or path.is_dir():
                     continue
                 arcname = path.relative_to(root).as_posix()
-                zf.write(path, arcname, compress_type=zipfile.ZIP_DEFLATED)
+                zf.write(path, arcname, compress_type=resource_compression(path))
 
 
 CONTAINER_XML = """<?xml version="1.0" encoding="utf-8"?>

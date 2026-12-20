@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import lxml.etree as etree
 
-from ...novel_build import NovelBuildOptions, build_novel_epub, read_novel_chapters, select_readable_chapters
+from ...novel_build import NovelBuildOptions, build_novel_epub, missing_chapter_titles, read_novel_chapters, select_readable_chapters
 from ...novel_source import NovelAsset, NovelBook, NovelReadOptions, NovelSearchResult
 from ...utils import LogCallback, _default_log
 from ..transport import image_type
@@ -45,7 +45,7 @@ class EsjzoneReader:
         cover = self._download_cover(info)
         selected = select_readable_chapters(info.chapters, options)
 
-        novel_chapters = read_novel_chapters(
+        prepared_chapters = read_novel_chapters(
             selected,
             assets,
             self.fetch_chapter_html,
@@ -53,6 +53,14 @@ class EsjzoneReader:
             self.log,
             options,
         )
+        novel_chapters = []
+        for chapter in prepared_chapters:
+            if chapter.content_html:
+                novel_chapters.append(chapter)
+            else:
+                self.log(f"[Warning] Chapter skipped after cleanup: {chapter.title}: empty content")
+        if not novel_chapters:
+            raise RuntimeError("No chapters were fetched successfully")
 
         return NovelBook(
             title=info.title,
@@ -69,6 +77,7 @@ class EsjzoneReader:
             cover=cover,
             assets=assets,
             chapters=novel_chapters,
+            missing_chapters=missing_chapter_titles(selected, novel_chapters),
         )
 
     def fetch_book_info(self, book_url: str) -> EsjzoneBookInfo:

@@ -43,6 +43,8 @@ class NovelBook:
     assets: list[NovelAsset] = field(default_factory=list)
     chapters: list[NovelChapter] = field(default_factory=list)
     identifier: str = ""
+    missing_chapters: tuple[str, ...] = ()
+    skipped_chapters: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -2,27 +2,14 @@
 
 from __future__ import annotations
 
-import html as html_lib
 import json
 import re
 from collections.abc import Callable
 
 import lxml.etree as etree
 
+from ..content import _inner_html, _text
 from .models import MasiroBookInfo, MasiroChapterRef, MasiroPaymentInfo
-
-
-def _text(value: object) -> str:
-    return re.sub(r"\s+", " ", str(value or "")).strip()
-
-
-def _inner_html(element: etree._Element) -> str:
-    chunks: list[str] = []
-    if element.text:
-        chunks.append(html_lib.escape(element.text))
-    for child in element:
-        chunks.append(etree.tostring(child, encoding="unicode", method="xml"))
-    return "".join(chunks).strip()
 
 
 def _first_text(root: etree._Element, xpath: str) -> str:

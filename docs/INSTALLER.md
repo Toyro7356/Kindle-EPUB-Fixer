@@ -18,8 +18,8 @@ The installer embeds:
 
 - WinUI desktop app.
 - WinUI 桌面程序。
-- Python backend executable.
-- Python 后端可执行文件。
+- Python backend and private runtime in `Backend\`. The installer remains a single download.
+- `Backend\` 目录中的 Python 后端及运行库，安装时无需另行下载。
 - Bundled `fonts/` resources.
 - 仓库内置 `fonts/` 字体资源。
 - App assets and runtime files.
@@ -38,6 +38,10 @@ The launcher extracts the setup UI into a temporary directory and removes it on 
 ## Behavior / 行为
 
 - Per-user installer, defaulting to `%LocalAppData%\Programs\Kindle EPUB Fixer`.
+- Stage files beside the installation folder before replacing the previous version. Cancelling during extraction keeps the previous application and user data.
+- Build with `-BackendLayout onefile` to restore the earlier runtime layout. The frontend accepts both layouts.
+- Use `powershell -File build_winui.ps1 -Isolated` for a test package under `build\isolated-installer`. Then run `powershell -File tools\test_windows_setup.ps1 -Previous <onefile-setup.exe>` to check extraction, cancellation, update, dependency loading and application removal. This test uses temporary application and data directories, skips desktop and registry changes and checks uninstall targets without running the system uninstaller.
+- Add `-Sample build\roadmap\pwa-sample\local-canary.epub` to repair the [synthetic browser fixture](PWA.md) with the upgraded backend. The test prints the path to the isolated output for content checks.
 - 当前是用户级安装器，默认安装到 `%LocalAppData%\Programs\Kindle EPUB Fixer`。
 - Uses `asInvoker`, so the default path does not require administrator rights.
 - 使用 `asInvoker`，默认路径不需要管理员权限。
@@ -71,12 +75,6 @@ dist\KindleEpubFixer.Setup.exe /install /quiet /dir "C:\Path\Kindle EPUB Fixer" 
 
 ## Release / 发布
 
-GitHub Actions 生成 Windows 安装包。Android 签名在本机完成，按 [Android 发布说明](../android/README.md) 核验证书后，将版本化 APK 和 SHA-256 文件上传到同一预发布。
+签名标签触发 GitHub Actions 构建 Windows 安装包。`v3.0.0-beta3` 这类带连字符的标签会发布为预发布版。签名 APK 的附加方式见[发布步骤](../CONTRIBUTING.md#发布--release)。
 
-Signed tags trigger GitHub Actions. Tags with a hyphen, such as `v2.1.0-beta2`, are published as prereleases. Stable tags, such as `v2.1.0`, are published as normal releases.
-
-Stable and prerelease notes include the current version and all intervening changelog entries since the previous stable release.
-
-正式版与预发布版的发布说明均汇总当前版本和上一个正式版之间的更新日志。
-
-签名 tag 会触发 GitHub Actions。带连字符的 tag，例如 `v2.1.0-beta2`，会发布为 prerelease；正式 tag，例如 `v2.1.0`，会发布为普通 release。
+GitHub Actions builds the Windows installer for signed release tags. Tags with a hyphen are prereleases. See the [release steps](../CONTRIBUTING.md#发布--release) for attaching the signed Android APK.

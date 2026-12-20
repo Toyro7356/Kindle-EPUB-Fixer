@@ -20,7 +20,8 @@ from .comic_fix import sanitize_comic_for_kindle
 from .content_analysis import ContentAnalysis, analyze_content
 from .css_sanitize import downgrade_risky_css_for_kindle
 from .epub_io import find_opf, repack_epub, unpack_epub
-from .epub_validator import validate_epub
+from .task_context import work_root
+from .epub_validator import ValidationIssue, report_validation, validate_epub
 from .font_handler import FontScanResult, ImportedFontSpec, handle_fonts
 from .footnote_fix import fix_footnotes_for_kindle
 from .html_fix import clean_html_meta, fix_cover_image_references, fix_html_structure, fix_self_closing_tags
@@ -46,7 +47,7 @@ class ProcessingPlan:
 
 @contextmanager
 def _temporary_work_dir():
-    temp_root = Path(os.environ.get("KINDLE_EPUB_FIXER_TEMP_DIR") or tempfile.gettempdir())
+    temp_root = work_root()
     temp_root.mkdir(parents=True, exist_ok=True)
 
     for _ in range(100):
@@ -182,6 +183,7 @@ def _apply_novel_compat_repairs(opf_path: str, book_type: str, log: LogCallback)
 
 def _apply_font_repairs(
     temp_dir: str,
+    opf_path: str,
     preserve_layout: bool,
     log: LogCallback,
     imported_fonts: Optional[Dict[str, Union[str, ImportedFontSpec]]],
@@ -193,6 +195,7 @@ def _apply_font_repairs(
         imported_fonts,
         font_scan=font_scan,
         sanitize_missing=(not preserve_layout),
+        _opf_path=opf_path,
     )
 
 
@@ -240,6 +243,7 @@ def process_files(
         _apply_novel_compat_repairs(opf_path, plan.book_type, log)
     _apply_font_repairs(
         temp_dir,
+        opf_path,
         plan.preserve_layout,
         log,
         imported_fonts,
@@ -263,6 +267,7 @@ def process_epub(
     *,
     strict_package: bool = False,
     check_active: Callable[[], None] | None = None,
+    on_validation: Callable[[list[str]], None] | None = None,
 ) -> str:
     epub_path = os.path.abspath(epub_path)
     resolved_output_path = resolve_output_path(epub_path, output_path)
@@ -276,13 +281,10 @@ def process_epub(
         check_active()
     try:
         issues = validate_epub(resolved_output_path, book_type)
-        if issues:
-            log("[Validation Warning] Output EPUB has issues:")
-            for issue in issues:
-                log(f"  - {issue}")
-        else:
-            log("Output EPUB validation passed")
     except Exception as exc:
-        log(f"[Validation Error] Validation raised an exception: {exc}")
+        issues = [ValidationIssue(f"Validation raised an exception: {exc}")]
+    if on_validation:
+        on_validation(issues)
+    report_validation(issues, log)
 
     return resolved_output_path

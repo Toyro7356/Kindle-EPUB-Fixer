@@ -286,6 +286,7 @@ class Library(private val app: Application) {
         val options = state.value.options
         perform("修复 EPUB", foreground = true) { job ->
             var completed = 0
+            var partial = 0
             if (options.mode == RepairMode.FULL) storage.prepareFonts(options)
             batch.forEachIndexed { index, item ->
                 job.callbacks.checkActive()
@@ -293,6 +294,7 @@ class Library(private val app: Application) {
                 setItem(item.copy(status = EpubStatus.RUNNING, details = ""))
                 try {
                     storage.work { folder ->
+                        var details = ""
                         val output = if (options.mode == RepairMode.ZIP) {
                             val result = NativeEpubRepairEngine().repair(folder, item.name, job.callbacks::checkActive) {
                                 storage.open(item)
@@ -307,11 +309,12 @@ class Library(private val app: Application) {
                             }
                             val request = JSONObject().put("operation", "repair").put("input", input.path)
                                 .put("fonts", storage.fonts.path)
-                            engine.execute(request, folder, job.callbacks)
+                            details = engine.execute(request, folder, job.callbacks).optString("partialDetails")
                             folder.resolve("book.epub")
                         }
-                        val label = item.name.substringBeforeLast('.') + " · 已修复.epub"
+                        val label = item.name.substringBeforeLast('.') + if (details.isEmpty()) " · 已修复.epub" else " · 待检查.epub"
                         job.publish(output, label, options.mode.title, item)
+                        if (details.isNotEmpty()) partial++
                     }
                     completed++
                 } catch (failure: CancellationException) {
@@ -324,7 +327,8 @@ class Library(private val app: Application) {
                 }
                 persist()
             }
-            notice(if (completed == batch.size) "已修复 $completed 本，已加入书架"
+            notice(if (partial > 0) "已修复 ${completed - partial} 本，部分完成 $partial 本，${batch.size - completed} 本失败"
+                else if (completed == batch.size) "已修复 $completed 本，已加入书架"
                 else "已修复 $completed 本，${batch.size - completed} 本失败")
         }
     }
@@ -400,7 +404,8 @@ class Library(private val app: Application) {
                     require(File(name).name == name && name.endsWith(".epub")) { "生成的文件名无效" }
                     job.publish(folder.resolve(name), name, source)
                 }
-                if (books.isNotEmpty()) notice("已生成 ${books.size} 本 EPUB，已加入书架")
+                if (response.has("partialDetails")) notice("部分完成，已保存 ${books.size} 本。${response.optString("partialDetails")}")
+                else if (books.isNotEmpty()) notice("已生成 ${books.size} 本 EPUB，已加入书架")
                 complete(response, books)
             }
         }

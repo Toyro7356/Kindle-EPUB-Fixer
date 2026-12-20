@@ -234,6 +234,12 @@ def unpack_epub(epub_path: str, temp_dir: str, check_active: Callable[[], None] 
         _rewrite_mapped_references(temp_dir, mapping, remaining)
 
 
+def resource_compression(path: Path) -> int:
+    if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".woff", ".woff2"}:
+        return zipfile.ZIP_STORED
+    return zipfile.ZIP_DEFLATED
+
+
 def repack_epub(temp_dir: str, output_path: str, check_active: Callable[[], None] | None = None) -> None:
     with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
@@ -244,8 +250,7 @@ def repack_epub(temp_dir: str, output_path: str, check_active: Callable[[], None
                 arcname = str(abs_path.relative_to(temp_dir)).replace(os.sep, "/")
                 if arcname == "mimetype" or file == ".DS_Store":
                     continue
-                stored = abs_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".woff", ".woff2"}
-                compression = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+                compression = resource_compression(abs_path)
                 if check_active is None:
                     zf.write(str(abs_path), arcname, compress_type=compression)
                     continue

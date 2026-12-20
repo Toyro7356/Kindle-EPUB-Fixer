@@ -4,6 +4,8 @@ The desktop app is a native WinUI 3 frontend over a Python EPUB backend.
 
 桌面端是原生 WinUI 3 前端，核心 EPUB 处理由 Python 后端提供。
 
+Windows 通过 JSON Lines、Android 通过进程内桥接使用同一套[任务接口](ENGINE_TASKS.md)。`source_service.py` 处理目录、搜索、报价复核和选卷导出。`task_context.py` 隔离任务路径和字体缓存。轻之国度仍从 `src.sources.lightnovel` 导入，站点专属的卷首与付费逻辑位于 `lightnovel_parts/`。客户端负责授权确认、文件选择和展示部分完成的原因。
+
 ## Goals / 目标
 
 - Keep repair and conversion logic in `src/`.

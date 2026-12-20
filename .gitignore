@@ -25,6 +25,8 @@ dist/
 *.spec
 native/**/bin/
 native/**/obj/
+tools/BackendChecks/bin/
+tools/BackendChecks/obj/
 
 # IDE
 .vscode/*

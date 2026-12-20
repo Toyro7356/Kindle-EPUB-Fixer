@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
@@ -14,7 +15,7 @@ internal static partial class Installer
     internal const string AppExeName = "KindleEpubFixer.WinUI.exe";
     internal const string ResourceName = "KindleEpubFixer.Payload.zip";
     internal const string UninstallRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KindleEpubFixer";
-    internal const string Version = "3.0.0-beta2";
+    internal const string Version = "3.0.0-beta3";
 
     private static ZipArchive OpenPayload(Assembly package)
     {
@@ -33,49 +34,89 @@ internal static partial class Installer
     }
 
     internal static void Install(Assembly package, string installDirectory, bool createDesktopShortcut,
-        bool createStartMenuShortcut, IProgress<int> progress = null)
+        bool createStartMenuShortcut, IProgress<int> progress = null, CancellationToken cancellation = default(CancellationToken))
     {
         installDirectory = Path.GetFullPath(Environment.ExpandEnvironmentVariables(installDirectory));
+        InstallFiles(package, installDirectory, progress, cancellation);
+        RegisterInstallation(installDirectory, createDesktopShortcut, createStartMenuShortcut);
+    }
+
+    internal static void InstallFiles(Assembly package, string installDirectory, IProgress<int> progress, CancellationToken cancellation)
+    {
+        installDirectory = Path.GetFullPath(installDirectory);
         if (!IsSafeInstallDirectory(installDirectory))
         {
             throw new InvalidOperationException("请选择独立的应用文件夹，不能使用磁盘根目录或系统目录。");
         }
 
-        Directory.CreateDirectory(installDirectory);
-        if (Directory.EnumerateFileSystemEntries(installDirectory).Any() &&
+        cancellation.ThrowIfCancellationRequested();
+        installDirectory = installDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (Directory.Exists(installDirectory) && Directory.EnumerateFileSystemEntries(installDirectory).Any() &&
             !(File.Exists(Path.Combine(installDirectory, AppExeName)) && File.Exists(Path.Combine(installDirectory, "Uninstall.exe"))))
         {
             throw new InvalidOperationException("文件夹中已有其他文件。请使用空文件夹或原安装目录。");
         }
 
-        using (var archive = OpenPayload(package))
+        var root = installDirectory + Path.DirectorySeparatorChar;
+        if (package.Location.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("请将安装程序移到安装目录外再运行。");
+        var parent = Path.GetDirectoryName(installDirectory);
+        var staging = Path.Combine(parent, Path.GetRandomFileName());
+        var backup = Path.Combine(parent, Path.GetRandomFileName());
+        if (Directory.Exists(staging) || Directory.Exists(backup))
+            throw new IOException("安装临时目录已存在，请重试。");
+        Directory.CreateDirectory(staging);
+        try
         {
-            var root = installDirectory.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (package.Location.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("请将安装程序移到安装目录外再运行。");
-            long total = archive.Entries.Sum(entry => entry.Length);
-            long written = 0;
-            int last = 0;
-            KillRunningAppProcesses(installDirectory);
-            ClearDirectory(installDirectory);
-            foreach (var entry in archive.Entries)
+            using (var archive = OpenPayload(package))
             {
-                ExtractFile(entry, root);
-                written += entry.Length;
-                var percent = (int)(written * 95 / Math.Max(1, total));
-                if (progress != null && percent > last) progress.Report(percent);
-                last = percent;
+                long total = archive.Entries.Sum(entry => entry.Length);
+                long written = 0;
+                int last = 0;
+                foreach (var entry in archive.Entries)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    ExtractFile(entry, staging + Path.DirectorySeparatorChar);
+                    written += entry.Length;
+                    var percent = (int)(written * 95 / Math.Max(1, total));
+                    if (progress != null && percent > last) progress.Report(percent);
+                    last = percent;
+                }
             }
+            if (!File.Exists(Path.Combine(staging, AppExeName)))
+                throw new FileNotFoundException("Installed WinUI executable is missing.");
+            File.Copy(package.Location, Path.Combine(staging, "Uninstall.exe"));
+            cancellation.ThrowIfCancellationRequested();
+            if (Directory.Exists(installDirectory))
+            {
+                if ((File.GetAttributes(installDirectory) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException("不能覆盖链接目录。");
+                if (Directory.EnumerateFileSystemEntries(installDirectory).Any() &&
+                    !(File.Exists(Path.Combine(installDirectory, AppExeName)) && File.Exists(Path.Combine(installDirectory, "Uninstall.exe"))))
+                    throw new InvalidOperationException("目标目录发生变化，请重新选择。");
+                KillRunningAppProcesses(installDirectory);
+                Directory.Move(installDirectory, backup);
+            }
+            try
+            {
+                Directory.Move(staging, installDirectory);
+            }
+            catch
+            {
+                if (Directory.Exists(backup)) Directory.Move(backup, installDirectory);
+                throw;
+            }
+            if (Directory.Exists(backup)) Directory.Delete(backup, true);
         }
-
-        File.Copy(package.Location, Path.Combine(installDirectory, "Uninstall.exe"), overwrite: true);
-
-        var installedExe = Path.Combine(installDirectory, AppExeName);
-        if (!File.Exists(installedExe))
+        finally
         {
-            throw new FileNotFoundException("Installed WinUI executable is missing.", installedExe);
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
         }
+    }
 
+    private static void RegisterInstallation(string installDirectory, bool createDesktopShortcut, bool createStartMenuShortcut)
+    {
+        var installedExe = Path.Combine(installDirectory, AppExeName);
         // Explorer caches icons by file path and index, even when the executable is replaced.
         var icon = InstallShellIcon(installDirectory);
         NotifyUpdated(installedExe);
@@ -122,18 +163,9 @@ internal static partial class Installer
         SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, path, IntPtr.Zero);
     }
 
-    private static void ClearDirectory(string directory)
+    internal static string[] UninstallDirectories(string installDirectory, string dataDirectory, bool removeUserData)
     {
-        foreach (var file in Directory.GetFiles(directory))
-        {
-            File.SetAttributes(file, FileAttributes.Normal);
-            File.Delete(file);
-        }
-
-        foreach (var child in Directory.GetDirectories(directory))
-        {
-            Directory.Delete(child, recursive: true);
-        }
+        return removeUserData ? new[] { installDirectory, dataDirectory } : new[] { installDirectory };
     }
 
     private static void KillRunningAppProcesses(string installDirectory)

@@ -24,6 +24,7 @@ public sealed partial class SetupWindow : Window
     private bool _busy;
     private bool _update;
     private bool _browsing;
+    private CancellationTokenSource _cancellation;
 
     public SetupWindow(Assembly package)
     {
@@ -168,6 +169,12 @@ public sealed partial class SetupWindow : Window
 
     private void Cancel_Click(object sender, RoutedEventArgs args)
     {
+        if (_busy)
+        {
+            _cancellation?.Cancel();
+            Cancel.IsEnabled = false;
+            return;
+        }
         if (!_busy && !_browsing) Close();
     }
 
@@ -192,7 +199,8 @@ public sealed partial class SetupWindow : Window
         var desktop = Desktop.IsChecked == true;
         var startMenu = StartMenu.IsChecked == true;
         _busy = true;
-        Primary.IsEnabled = Cancel.IsEnabled = false;
+        Primary.IsEnabled = false;
+        _cancellation = new CancellationTokenSource();
         ErrorBar.IsOpen = false;
         StageContent.MinHeight = Options.ActualHeight;
         Options.Visibility = Visibility.Collapsed;
@@ -206,6 +214,7 @@ public sealed partial class SetupWindow : Window
         var progress = new Progress<int>(value =>
         {
             if (!_busy || _installedPath is not null) return;
+            if (value >= 95) Cancel.IsEnabled = false;
             Progress.IsIndeterminate = false;
             Progress.Value = value;
             Percent.Text = $"{value}%";
@@ -213,7 +222,7 @@ public sealed partial class SetupWindow : Window
         });
         try
         {
-            await Task.Run(() => Installer.Install(_package, path, desktop, startMenu, progress));
+            await Task.Run(() => Installer.Install(_package, path, desktop, startMenu, progress, _cancellation.Token));
             _installedPath = Path.GetFullPath(Environment.ExpandEnvironmentVariables(path));
             Progress.IsIndeterminate = false;
             Progress.Value = 100;
@@ -234,11 +243,14 @@ public sealed partial class SetupWindow : Window
             StageContent.MinHeight = 0;
             Options.Visibility = Visibility.Visible;
             Enter(Options);
-            ShowError(_update ? "更新失败" : "安装失败", error);
+            if (error is not OperationCanceledException)
+                ShowError(_update ? "更新失败" : "安装失败", error);
         }
         finally
         {
             _busy = false;
+            _cancellation.Dispose();
+            _cancellation = null;
             Primary.IsEnabled = Cancel.IsEnabled = true;
             Primary.Focus(FocusState.Programmatic);
         }

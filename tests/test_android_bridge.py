@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
@@ -9,8 +11,9 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
-from lxml import html
+from lxml import etree, html
 
+from src import backend_cli
 from src.epub_validator import validate_epub
 from src.novel_epub import EpubConversionOptions, KindleNovelEpubConverter
 from src.novel_source import NovelBook, NovelChapter, NovelSearchResult
@@ -121,7 +124,68 @@ class MobileBridgeTests(unittest.TestCase):
             self.assertEqual(info["chapters"], [{"title": "起点", "cost": 0}])
             result = self.run_command("convert", **args)
             self.assertIn("outputs", result, result)
-            self.assertFalse(validate_epub(str(self.root / result["outputs"][0])))
+            output = self.root / result["outputs"][0]
+            self.assertFalse(validate_epub(str(output)))
+            with zipfile.ZipFile(output) as archive:
+                chapter, = [name for name in archive.namelist() if name.startswith("OEBPS/Text/chapter-")]
+                body = etree.fromstring(archive.read(chapter)).find("{*}body")
+                self.assertEqual(body.findtext("{*}h1"), "起点")
+                self.assertEqual(body.findtext("{*}p"), "初夏的阅读室")
+
+    def test_esjzone_missing_content_fails_without_output(self):
+        def document(url, **kwargs):
+            if "/detail/" in url:
+                return html.fromstring('<div id="chapterList"><a href="/forum/1/1.html">起点</a></div>')
+            return html.fromstring("<main><article>请先登录</article></main>")
+
+        with patch("src.sources.esjzone.client.EsjzoneClient.get_document", side_effect=document):
+            result = self.run_command("convert", source="esjzone", url="https://www.esjzone.cc/detail/1.html")
+        self.assertIn("No chapters were fetched successfully", result.get("error", ""))
+        self.assertNotIn("outputs", result)
+        self.assertFalse(list(self.root.glob("*.epub")))
+
+    def test_same_partial_book_on_cli_and_bridge(self):
+        def document(url, **kwargs):
+            if "/detail/" in url:
+                return html.fromstring('<div id="chapterList"><a href="/one">第一章</a><a href="/two">未取得</a></div>')
+            if url.endswith("/one"):
+                return html.fromstring('<div class="forum-content"><p>初夏的阅读室</p><img src="/img.jpg"/></div>')
+            return html.fromstring("<div>缺章</div>")
+
+        from PIL import Image
+        jpeg = io.BytesIO()
+        Image.new("RGB", (24, 32)).save(jpeg, "JPEG")
+        stream = io.StringIO()
+        url = "https://www.esjzone.cc/detail/1.html"
+        with patch("src.sources.esjzone.client.EsjzoneClient.get_document", side_effect=document), \
+                patch("src.sources.esjzone.client.EsjzoneClient.get_bytes", return_value=jpeg.getvalue()):
+            android = self.run_command("convert", source="esjzone", url=url)
+            with patch("sys.argv", ["backend", "--novel-url", url, "--novel-source", "esjzone",
+                                    "--output-dir", str(self.root)]), redirect_stdout(stream), self.assertRaises(SystemExit) as exit_code:
+                backend_cli.main()
+        self.assertEqual(exit_code.exception.code, 3)
+        desktop = json.loads(stream.getvalue().splitlines()[-1])
+        self.assertEqual(android["status"], "partial")
+        self.assertEqual(android["missing_chapters"], ["未取得"])
+        self.assertEqual(android["missing_chapters"], desktop["missing_chapters"])
+        self.assertEqual(android["status"], desktop["status"])
+        with zipfile.ZipFile(self.root / android["outputs"][0]) as first, zipfile.ZipFile(desktop["output"]) as second:
+            parts = [name for name in first.namelist() if name.startswith(("OEBPS/Text/chapter-", "OEBPS/Images/"))]
+            self.assertEqual(len(parts), 2)
+            for name in parts:
+                self.assertEqual(first.read(name), second.read(name))
+
+    @patch("src.sources.esjzone.client.EsjzoneClient.get_bytes")
+    def test_esjzone_only_illustration_unavailable_fails_without_output(self, fetch):
+        fetch.side_effect = [
+            '<div id="chapterList"><a href="/forum/1/1.html">插图</a></div>'.encode(),
+            b'<div class="forum-content"><img src="/missing.png"></div>',
+            RuntimeError("Image unavailable"),
+        ]
+        result = self.run_command("convert", source="esjzone", url="https://www.esjzone.cc/detail/1.html")
+        self.assertIn("No chapters were fetched successfully", result.get("error", ""))
+        self.assertNotIn("outputs", result)
+        self.assertFalse(list(self.root.glob("*.epub")))
 
     def test_masiro_entire_bridge_skips_priced_chapters(self):
         def document(url, **kwargs):
@@ -144,6 +208,7 @@ class MobileBridgeTests(unittest.TestCase):
             self.assertIn("outputs", result, result)
             self.assertFalse(validate_epub(str(self.root / result["outputs"][0])))
             self.assertFalse(any("cid=2" in call.args[0] for call in fetch.call_args_list))
+            self.assertNotIn("Missing chapter", str(self.client.report.call_args_list))
 
     def test_lightnovel_entire_bridge_splits_actual_volumes(self):
         def catalog(operation, **kwargs):
@@ -203,6 +268,7 @@ class MobileBridgeTests(unittest.TestCase):
     @patch.object(mobile, "create_novel_source")
     def test_split_volume_outputs_are_distinct(self, factory):
         source = factory.return_value
+        source.source_id = "lightnovel"
         source.read_books.return_value = [self.book, self.book]
         result = self.run_command("convert", volumes=["80", "85"], split=True,
                                   overrides={"80": True}, start=1, end=5)

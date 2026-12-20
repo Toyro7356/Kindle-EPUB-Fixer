@@ -130,6 +130,7 @@ public sealed partial class HomePage : UserControl
         var outputDirectory = _window.Settings.DefaultOutputDirectory;
         var succeeded = 0;
         var failed = 0;
+        var partial = 0;
         var hasWarnings = false;
         DismissResult();
         OverallProgress.Value = 0;
@@ -146,11 +147,12 @@ public sealed partial class HomePage : UserControl
                     break;
                 }
 
-                var completed = succeeded + failed;
+                var completed = succeeded + partial + failed;
                 BatchStatus.Text = $"正在修复第 {completed + 1} / {pending.Length} 本";
                 task.Status = "正在修复";
                 task.Logs.Clear();
                 var validationWarning = false;
+                string? partialDetails = null;
                 try
                 {
                     var output = await _backend.ProcessAsync(
@@ -161,14 +163,18 @@ public sealed partial class HomePage : UserControl
                             task.Logs.Add(ConversionLog.Format(message));
                             validationWarning |= ConversionLog.IsWarning(message);
                         },
-                        progress => OverallProgress.Value = (completed + Math.Clamp(progress.Progress, 0, 100) / 100.0) * 100 / pending.Length,
+                        progress =>
+                        {
+                            partialDetails ??= progress.PartialDetails;
+                            OverallProgress.Value = (completed + Math.Clamp(progress.Progress, 0, 100) / 100.0) * 100 / pending.Length;
+                        },
                         cancellation.Token);
 
                     task.Output = output;
                     task.IsComplete = true;
-                    task.Status = validationWarning ? "已修复 · 有校验提示" : "已修复";
+                    task.Status = partialDetails is not null ? "部分完成 · 请查看详情" : validationWarning ? "已修复 · 有校验提示" : "已修复";
                     hasWarnings |= validationWarning;
-                    succeeded++;
+                    if (partialDetails is null) succeeded++; else partial++;
                 }
                 catch (OperationCanceledException)
                 {
@@ -182,7 +188,7 @@ public sealed partial class HomePage : UserControl
                     failed++;
                 }
 
-                OverallProgress.Value = (succeeded + failed) * 100.0 / pending.Length;
+                OverallProgress.Value = (succeeded + partial + failed) * 100.0 / pending.Length;
             }
         }
         finally
@@ -195,11 +201,11 @@ public sealed partial class HomePage : UserControl
 
         if (cancellation.IsCancellationRequested)
         {
-            ShowResult("已取消修复", $"已修复 {succeeded} 本，失败 {failed} 本。其余文件可继续修复。", InfoBarSeverity.Warning);
+            ShowResult("已取消修复", $"已修复 {succeeded} 本，部分完成 {partial} 本，失败 {failed} 本。其余文件可继续修复。", InfoBarSeverity.Warning);
         }
-        else if (failed > 0 || hasWarnings)
+        else if (failed > 0 || partial > 0 || hasWarnings)
         {
-            ShowResult("修复结束，请查看详情", $"已修复 {succeeded} 本，失败 {failed} 本。", succeeded == 0 ? InfoBarSeverity.Error : InfoBarSeverity.Warning);
+            ShowResult("修复结束，请查看详情", $"已修复 {succeeded} 本，部分完成 {partial} 本，失败 {failed} 本。", succeeded + partial == 0 ? InfoBarSeverity.Error : InfoBarSeverity.Warning);
         }
         else
         {

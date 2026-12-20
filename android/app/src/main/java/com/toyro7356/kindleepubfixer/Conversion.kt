@@ -95,6 +95,7 @@ data class ConversionState(
     val sessions: Set<Source> = emptySet(),
     val quote: Quote? = null,
     val outputs: List<Book> = emptyList(),
+    val partialDetails: String = "",
 ) {
     val rangeError get() = when {
         start.isNotEmpty() && start.toIntOrNull()?.let { it > 0 } != true -> "起始章节应为正整数"
@@ -261,7 +262,7 @@ class Conversion(private val library: Library) {
                 "quote" -> mutable.update { it.copy(quote = Quote(data.getInt("chapter_count"), data.getInt("total_cost"),
                     if (data.isNull("account_balance")) null else data.getInt("account_balance"),
                     data.optBoolean("logged_in", true), current.resources.isNotEmpty())) }
-                else -> mutable.update { it.copy(outputs = books) }
+                else -> mutable.update { it.copy(outputs = books, partialDetails = data.optString("partialDetails")) }
             }
         }
     }

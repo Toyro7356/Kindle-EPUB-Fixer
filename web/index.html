@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Kindle EPUB Fixer · 本地修复</title>
+  <link rel="stylesheet" href="./style.css">
+  <meta name="theme-color" content="#13665b">
+  <meta name="app-version" content="__BUILD_ID__">
+  <link rel="icon" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <script type="module" src="./app.js"></script>
+  <script type="module" src="./offline.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="currentColor"/>
+        <path fill="#fff" d="M8 10q7-1 11 3v18q-4-4-11-3zm24 0q-7-1-11 3v18q4-4 11-3z"/>
+        <path fill="#eda970" d="M25 7h4v14l-2-2-2 2z"/>
+      </svg>
+      <strong>Kindle EPUB Fixer</strong>
+    </header>
+    <section aria-labelledby="title">
+      <div class="modes" aria-label="处理方式">
+        <button id="repair" aria-pressed="true">修复已有书籍</button>
+        <button id="compose" aria-pressed="false">本地制书</button>
+      </div>
+      <h1 id="title">修复 EPUB</h1>
+      <div id="existing">
+        <p>检查正文、图片和字体，生成适合 Kindle 阅读的副本。原书保持不变。</p>
+        <label class="picker">选择本机文件
+          <input id="file" type="file" accept=".epub,application/epub+zip">
+        </label>
+      </div>
+      <fieldset id="draft" hidden>
+        <legend>将本地文字和图片整理成一本书</legend>
+        <label>书名<input id="book-title" maxlength="200" required></label>
+        <label>作者（可选）<input id="author" maxlength="200"></label>
+        <label>章节正文
+          <textarea id="chapters" rows="7" required placeholder="# 第一章&#10;第一段正文&#10;[[插图.png]]&#10;# 第二章&#10;下一段正文"></textarea>
+        </label>
+        <p>每章以 # 加空格和标题开始。每行一个段落，单独一行写 [[文件名]] 可插入图片。</p>
+        <label>封面（可选）<input type="file" id="cover" accept="image/png,image/jpeg"></label>
+        <label>插图（可多选）<input type="file" id="art" multiple accept="image/png,image/jpeg"></label>
+      </fieldset>
+      <div class="actions">
+        <button id="run" disabled>开始修复</button>
+        <button id="cancel" hidden>取消处理</button>
+        <a id="download" hidden>下载修复后的 EPUB</a>
+      </div>
+      <div role="status" aria-live="polite">
+        <p id="status">选择一本 EPUB 开始。</p>
+        <p id="details"></p>
+      </div>
+    </section>
+    <footer>
+      <p>文件只在此设备处理。首次使用需加载约 18 MB 的引擎。请保持页面在前台。手机建议先试小书，大书和漫画建议用桌面或 Android 客户端。</p>
+      <button id="prepare" disabled>准备离线使用</button>
+      <p id="offline" role="status">可提前下载引擎，断网后仍能使用。</p>
+    </footer>
+  </main>
+</body>
+</html>

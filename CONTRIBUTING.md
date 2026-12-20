@@ -29,8 +29,8 @@ Recommended tag names:
 推荐 tag 命名：
 
 ```text
-v2.0.0-beta.1
-v2.0.0
+v3.0.0-beta3
+v3.0.0
 ```
 
 ## 开发环境 / Development
@@ -55,7 +55,32 @@ If no .NET SDK is available:
 powershell -ExecutionPolicy Bypass -File tools\install_dotnet_sdk.ps1
 ```
 
+## 命令行与技术文档 / CLI and technical references
+
+修复例子会将副本写到指定路径。省略输出参数时，默认目录为原书旁的 `转换后`。更多参数见命令行帮助。
+
+Specify a separate output path for the repaired copy. If omitted, the default folder is `转换后` beside the input book.
+
+```sh
+python main.py "input.epub" "output.epub"
+python -m src.backend_cli --help
+python -m src.backend_cli --novel-source esjzone --novel-search "keyword" --novel-page 1
+python -m src.backend_cli --novel-source lightnovel --novel-url "https://www.lightnovel.fun/cn/book/1338" --novel-list-volumes
+```
+
+- [处理流程 / Processing](docs/PROCESS_FLOW.md) · [字体 / Fonts](fonts/README.md)
+- [Windows 安装器 / Installer](docs/INSTALLER.md) · [Android 构建与签名 / Android builds and signing](android/README.md)
+- [桌面界面 / Desktop UI](docs/GUI_REFACTOR_PLAN.md) · [图标 / Icons](android/art/README.md)
+
 ## 验证 / Validation
+
+安装 `requirements.txt` 后，在仓库根目录执行 `.\.venv\Scripts\python.exe -W error tools/check_offline.py`。
+日常测试禁止联网，数据在临时目录生成。分支和拉取请求运行 `offline.yml`，无需签名或打包。
+
+After installing the declared dependencies, run `python -W error tools/check_offline.py` from the repository root.
+The offline job tests branches and pull requests without signing or uploading artifacts.
+
+共享接口和分平台测试见[任务接口](docs/ENGINE_TASKS.md)、[浏览器离线验收](docs/PWA.md)、[本地任务服务](docs/TASK_SERVICE.md)及[性能决策](docs/ENGINE_PERFORMANCE.md)。
 
 Choose checks that match the risk of the change:
 
@@ -87,31 +112,34 @@ Use short, concrete commit messages:
 fix: preserve embedded title fonts
 feat: add ESJZone EPUB importer
 docs: refresh bilingual release notes
-release: ship v2.0.0-beta.1
+release: v3.0.0-beta3
 ```
 
 ## 发布 / Release
 
-Beta release:
+测试版从 `beta` 发布，正式版先合并到 `main`。更新各端版本号和 [中文首页](README.md)、[英文首页](README.en.md) 的下载链接。在 [中文日志](CHANGELOG.md) 和 [英文日志](CHANGELOG.en.md) 使用相同的 `## [版本号] - YYYY-MM-DD` 标题。发行页汇总自上一正式版以来的中文条目，链接到该标签的英文日志。
 
-测试版发布：
+Tag prereleases on `beta` and stable releases on `main` after merging. Update all app versions, download links in both READMEs, and matching headings in both changelogs. The release page includes the Chinese entries since the previous stable release and links to the English changelog at that tag.
 
-1. Merge feature work into `beta`.
-2. Update versions, README, changelog, and docs.
-3. Commit with a signed commit.
-4. Create a signed tag from `beta`.
-5. Push `beta` and the tag. GitHub Actions builds the installer and creates the prerelease.
+按 [Android 签名说明](android/README.md#发布签名) 在本机签名并核验证书。下例以临时标签传递已签名的 APK，发布标签的签名覆盖其 SHA-256。工作流验证摘要后将 APK、Windows 安装包和校验文件附在同一发行页。仅发布 Windows 时可省略 APK 和摘要，照常签署提交和标签。
 
-正式版发布从 `main` 打 tag。Beta 发布从 `beta` 打 tag。
+Sign and verify the APK locally first. The temporary tag points to the public APK outside the branch history. Actions checks the digest recorded in the signed release tag before attaching it. Omit the APK and digest for Windows-only releases.
 
-Stable releases are tagged from `main`. Beta releases are tagged from `beta`.
+```powershell
+$version = "3.0.0-beta3"
+$apk = "dist/android/KindleEpubFixer-$version-Android.apk"
+$digest = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+$blob = git hash-object -w --no-filters -- $apk
+$ref = "refs/tags/apk/$digest"
+git commit -S -m "release: v$version"
+git tag -s "v$version" -m "release: v$version" -m "Android-APK-SHA256: $digest"
+git push --atomic origin beta "refs/tags/v$version" "${blob}:$ref"
+```
 
-Stable release:
+核对发行页、下载及校验文件后，仅移除本次传输的临时标签。重跑工作流时可从发行页取回原 APK。
 
-正式版发布：
+After verifying the published downloads and checksums, remove only the temporary tag for this upload. Reruns can reuse the published APK.
 
-1. Finish and push the `beta` release candidate.
-2. Merge `beta` into `main`.
-3. Update the stable changelog section so it includes all beta changes since the previous stable release.
-4. Create a signed stable tag from `main`.
-5. Push `main` and the tag. GitHub Actions builds the installer and creates the stable release.
+```powershell
+git push "--force-with-lease=${ref}:$blob" origin ":$ref"
+```

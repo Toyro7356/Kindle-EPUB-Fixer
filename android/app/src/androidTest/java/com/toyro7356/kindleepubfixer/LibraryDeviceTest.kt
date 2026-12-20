@@ -94,6 +94,30 @@ class LibraryDeviceTest {
         assertEquals(setOf("0", "1"), storage.restore().books.map { it.file.readText() }.toSet())
     }
 
+    @Test fun exportRestoredBookThroughSystemProvider() = isolated { storage, _ ->
+        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val bytes = "离线导出样本".toByteArray()
+        storage.work { folder ->
+            val input = folder.resolve("sample.epub").apply { writeBytes(bytes) }
+            storage.publish(input, "示例.epub", "离线", emptyList())
+        }
+        val book = storage.restore().books.single()
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "export-${UUID.randomUUID()}.epub")
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/epub+zip")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = checkNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        try {
+            storage.copy(book, uri) {}
+            assertArrayEquals(bytes, resolver.openInputStream(uri)!!.use { it.readBytes() })
+            assertArrayEquals(bytes, book.file.readBytes())
+        } finally {
+            resolver.delete(uri, null, null)
+        }
+    }
+
     @Test fun systemColorsAreDefaultForFreshAndLegacySettings() = isolated { storage, root ->
         assertTrue(storage.restore().options.dynamic)
         val session = File(root, "library/library.json").apply { parentFile!!.mkdirs() }

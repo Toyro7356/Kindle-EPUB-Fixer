@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("Kindle EPUB Fixer")]
 [assembly: AssemblyCopyright("Copyright © 2026 Kindle EPUB Fixer contributors")]
 [assembly: AssemblyVersion("3.0.0.0")]
-[assembly: AssemblyFileVersion("3.0.0.2")]
-[assembly: AssemblyInformationalVersion("3.0.0-beta2")]
+[assembly: AssemblyFileVersion("3.0.0.3")]
+[assembly: AssemblyInformationalVersion("3.0.0-beta3")]
 
 internal static partial class Installer
 {
@@ -102,14 +102,7 @@ internal static partial class Installer
             KillRunningAppProcesses(installDirectory);
             DeleteShortcuts();
             Registry.CurrentUser.DeleteSubKeyTree(UninstallRegistryKey, throwOnMissingSubKey: false);
-            if (removeUserData)
-            {
-                ScheduleDirectoryRemoval(installDirectory, UserDataDirectory);
-            }
-            else
-            {
-                ScheduleDirectoryRemoval(installDirectory);
-            }
+            ScheduleDirectoryRemoval(UninstallDirectories(installDirectory, UserDataDirectory, removeUserData));
             if (!quiet)
             {
                 MessageBox.Show("已卸载 Kindle EPUB Fixer。", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);

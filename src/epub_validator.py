@@ -2,7 +2,6 @@
 Standalone EPUB validation for processed output.
 """
 
-import os
 import posixpath
 import re
 import zipfile
@@ -11,9 +10,17 @@ from typing import Dict, List, Set, Tuple
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
+from .text_io import _detect_declared_encoding
+
 
 def _parse_xml_safe(data: bytes) -> ET.Element:
     return ET.fromstring(data)
+
+
+def _document_text(data: bytes) -> str:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    return data.decode(_detect_declared_encoding(data) or "utf-8-sig")
 
 
 def _find_opf_path(zf: zipfile.ZipFile) -> str:
@@ -27,14 +34,14 @@ def _find_opf_path(zf: zipfile.ZipFile) -> str:
     raise ValueError("container.xml did not contain a rootfile")
 
 
-def _zip_path_exists(zf: zipfile.ZipFile, path: str) -> bool:
+def _zip_path_exists(names: Set[str], path: str) -> bool:
     candidates = {
         path,
         path.lstrip("/"),
         unquote(path),
         unquote(path).lstrip("/"),
     }
-    return any(candidate in zf.namelist() for candidate in candidates)
+    return any(candidate in names for candidate in candidates)
 
 
 class EpubValidationError(Exception):
@@ -43,13 +50,46 @@ class EpubValidationError(Exception):
         super().__init__("\n".join(errors))
 
 
-def validate_epub(epub_path: str, book_type: str = "") -> List[str]:
+class ValidationIssue(str):
+    def __new__(cls, message: str, category: str = "structure", severity: str = "error"):
+        instance = super().__new__(cls, message)
+        instance.category = category
+        instance.severity = severity
+        return instance
+
+
+def report_validation(issues, log):
+    if not issues:
+        log("Output EPUB validation passed")
+    for issue in issues:
+        level = getattr(issue, "severity", "error").title()
+        log(f"[Validation {level}] {issue}")
+
+
+def _resolve(owner: str, href: str) -> str:
+    path = unquote(href.split("#", 1)[0].split("?", 1)[0])
+    return posixpath.normpath(posixpath.join(posixpath.dirname(owner), path)).lstrip("/")
+
+
+_FONT_TYPES = {
+    ".ttf": (b"\0\1\0\0", b"true"), ".otf": (b"OTTO",),
+    ".woff": (b"wOFF",), ".woff2": (b"wOF2",), ".ttc": (b"ttcf",), ".otc": (b"ttcf",),
+}
+
+
+def validate_epub(epub_path: str, book_type: str = "", *, expected_chapters=None) -> List[str]:
+    issues = _validate(epub_path, book_type, expected_chapters)
+    return [issue if isinstance(issue, ValidationIssue) else ValidationIssue(issue) for issue in issues]
+
+
+def _validate(epub_path, book_type, expected_chapters):
     errors: List[str] = []
     warnings: List[str] = []
 
     try:
         with zipfile.ZipFile(epub_path, "r") as zf:
-            if "META-INF/container.xml" not in zf.namelist():
+            names = set(zf.namelist())
+            if "META-INF/container.xml" not in names:
                 errors.append("Missing META-INF/container.xml")
                 return errors
 
@@ -59,7 +99,7 @@ def validate_epub(epub_path: str, book_type: str = "") -> List[str]:
                 errors.append(str(exc))
                 return errors
 
-            if opf_path not in zf.namelist():
+            if opf_path not in names:
                 errors.append(f"Missing OPF file: {opf_path}")
                 return errors
 
@@ -107,14 +147,24 @@ def validate_epub(epub_path: str, book_type: str = "") -> List[str]:
                     if name:
                         amazon_meta[name] = elem.get("content") or ""
 
-            opf_dir = Path(opf_path).parent.as_posix()
+            declared = {_resolve(opf_path, item["href"]) for item in manifest.values() if item["href"]}
             for item_id, info in manifest.items():
                 href = info["href"]
                 if not href:
+                    errors.append(ValidationIssue(f"Manifest item missing href: {item_id}", "missing"))
                     continue
-                resolved = (Path(opf_dir) / href).as_posix() if opf_dir and opf_dir != "." else href
-                if not _zip_path_exists(zf, resolved):
-                    errors.append(f"Manifest target missing: {href} (id={item_id})")
+                resolved = _resolve(opf_path, href)
+                if not _zip_path_exists(names, resolved):
+                    errors.append(ValidationIssue(f"Manifest target missing: {href} (id={item_id})", "missing"))
+                    continue
+                suffix = posixpath.splitext(resolved)[1].lower()
+                if suffix in _FONT_TYPES and resolved in names:
+                    with zf.open(resolved) as stream:
+                        signature = stream.read(4)
+                    media = info["media-type"]
+                    wrong_media = media in {"font/ttf", "font/otf", "font/woff", "font/woff2"} and media != "font/" + suffix[1:]
+                    if signature not in _FONT_TYPES[suffix] or wrong_media:
+                        errors.append(ValidationIssue(f"Font format mismatch: {href} ({media})", "format"))
 
             spine = None
             for elem in opf_root.iter():
@@ -123,6 +173,13 @@ def validate_epub(epub_path: str, book_type: str = "") -> List[str]:
                     spine = elem
                     break
 
+            expected = {}
+            if expected_chapters is not None:
+                expected = {f"chapter-{number:04d}": title for number, title in enumerate(expected_chapters, 1)}
+                ids = [ref.get("idref") for ref in spine] if spine is not None else []
+                for identifier, title in expected.items():
+                    if identifier not in ids:
+                        errors.append(ValidationIssue(f"Chapter missing from spine: {identifier} {title}", "missing"))
             if spine is None:
                 errors.append("OPF is missing a spine element")
             else:
@@ -137,42 +194,36 @@ def validate_epub(epub_path: str, book_type: str = "") -> List[str]:
                     if idref not in manifest:
                         errors.append(f"Spine references missing manifest id: {idref}")
 
-            broken_img_refs: List[str] = []
-            broken_font_refs: List[str] = []
             xhtml_without_viewport: List[str] = []
             xhtml_with_script: List[str] = []
             xhtml_missing_structure: List[str] = []
             webp_in_zip: List[str] = []
 
-            def _scan_font_refs(owner_href: str, owner_resolved: str, content: str) -> None:
-                font_refs = re.findall(
-                    r'url\(\s*["\']?([^"\')]+)["\']?\s*\)',
-                    content,
-                    re.IGNORECASE,
-                )
-                for font_ref in font_refs:
-                    if font_ref.startswith(("http:", "https:", "data:", "#")):
-                        continue
-                    if not re.search(r"\.(?:otc|otf|ttc|ttf|woff2?)(?:#.*)?$", font_ref, re.IGNORECASE):
-                        continue
-                    font_path = unquote(font_ref.split("#", 1)[0])
-                    font_resolved = posixpath.normpath(posixpath.join(posixpath.dirname(owner_resolved), font_path)).lstrip("/")
-                    if not _zip_path_exists(zf, font_resolved):
-                        broken_font_refs.append(f"{owner_href} -> {font_ref}")
+            def check_reference(owner_href, owner, ref):
+                ref = ref.strip()
+                if not ref or ref.startswith(("#", "//")) or re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I):
+                    return
+                target = _resolve(owner, ref)
+                if not _zip_path_exists(names, target):
+                    errors.append(ValidationIssue(f"Resource missing: {owner_href} -> {ref}", "missing"))
+                elif target not in declared:
+                    errors.append(ValidationIssue(f"Resource undeclared: {owner_href} -> {ref}", "undeclared"))
 
-            for _, href in xhtml_items:
-                resolved = (Path(opf_dir) / href).as_posix() if opf_dir and opf_dir != "." else href
-                if not _zip_path_exists(zf, resolved):
+            def scan_css(owner_href, owner, css):
+                css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+                pattern = r'''(?:url\(\s*|@import\s+(?=["']))(?:"([^"]*)"|'([^']*)'|([^'")\s]+))'''
+                for match in re.finditer(pattern, css, re.I):
+                    check_reference(owner_href, owner, match[1] or match[2] or match[3] or "")
+
+            for identifier, href in xhtml_items:
+                resolved = _resolve(opf_path, href)
+                if not _zip_path_exists(names, resolved):
                     continue
                 try:
-                    raw_bytes = zf.read(unquote(resolved) if unquote(resolved) in zf.namelist() else resolved)
-                    content = raw_bytes.decode("utf-8")
-                except Exception:
-                    continue
-
-                try:
-                    _parse_xml_safe(raw_bytes)
-                except ET.ParseError as exc:
+                    raw_bytes = zf.read(resolved if resolved in names else unquote(resolved))
+                    content = _document_text(raw_bytes)
+                    page = _parse_xml_safe(raw_bytes)
+                except (ET.ParseError, LookupError, ValueError, OSError, zipfile.BadZipFile) as exc:
                     errors.append(f"Failed to parse XHTML {href}: {exc}")
                     continue
 
@@ -192,60 +243,57 @@ def validate_epub(epub_path: str, book_type: str = "") -> List[str]:
                     ):
                         xhtml_missing_structure.append(href)
 
-                _scan_font_refs(href, resolved, content)
-
-                image_refs = re.findall(
-                    r'\b(?:src|href|xlink:href|poster)=["\']([^"\']+)["\']',
-                    content,
-                    re.IGNORECASE,
-                )
-                for img in image_refs:
-                    if img.startswith(("http:", "https:", "data:", "#")):
-                        continue
-                    if not re.search(r"\.(?:gif|jpe?g|png|svg|webp)(?:#.*)?$", img, re.IGNORECASE):
-                        continue
-                    img_path = unquote(img.split("#", 1)[0])
-                    img_resolved = posixpath.normpath(posixpath.join(posixpath.dirname(resolved), img_path)).lstrip("/")
-                    if not _zip_path_exists(zf, img_resolved):
-                        broken_img_refs.append(f"{href} -> {img}")
+                for node in page.iter():
+                    tag = node.tag.split("}")[-1].lower()
+                    if tag == "style":
+                        scan_css(href, resolved, node.text or "")
+                    if node.get("style"):
+                        scan_css(href, resolved, node.get("style"))
+                    for key, ref in node.attrib.items():
+                        attr = key.split("}")[-1]
+                        if attr in {"src", "poster"} or (attr == "href" and tag in {"image", "use", "link"}):
+                            check_reference(href, resolved, ref)
+                if identifier in expected:
+                    body = page.find("{*}body")
+                    if body is not None:
+                        heading = body.find("{*}h1")
+                        if heading is not None:
+                            body.text = (body.text or "") + (heading.tail or "")
+                            body.remove(heading)
+                    if body is None or not (
+                        "".join(body.itertext()).strip()
+                        or any(node.tag.split("}")[-1] in {"img", "svg", "video", "audio"} for node in body.iter())
+                    ):
+                        errors.append(ValidationIssue(f"Empty chapter: {href} {expected[identifier]}", "missing"))
 
             for _, href in css_items:
-                resolved = (Path(opf_dir) / href).as_posix() if opf_dir and opf_dir != "." else href
-                if not _zip_path_exists(zf, resolved):
+                resolved = _resolve(opf_path, href)
+                if not _zip_path_exists(names, resolved):
                     continue
                 try:
-                    content = zf.read(unquote(resolved) if unquote(resolved) in zf.namelist() else resolved).decode("utf-8")
-                except Exception:
+                    content = _document_text(zf.read(resolved if resolved in names else unquote(resolved)))
+                except (LookupError, ValueError, OSError, zipfile.BadZipFile) as exc:
+                    errors.append(ValidationIssue(f"Failed to read CSS {href}: {exc}", "format"))
                     continue
-                _scan_font_refs(href, resolved, re.sub(r"/\*.*?\*/", "", content, flags=re.DOTALL))
+                scan_css(href, resolved, content)
 
-            for name in zf.namelist():
+            for name in sorted(names):
                 lowered = name.lower()
                 if lowered.endswith(".webp"):
                     webp_in_zip.append(name)
                 if lowered.endswith(".js") and name not in script_items:
                     script_items.append(name)
 
-            broken_img_refs = [
-                ref
-                for ref in broken_img_refs
-                if not any(token in ref.split(" -> ", 1)[-1].lower() for token in ["self", "none", "null", "#"])
-            ]
-
             if webp_in_zip:
-                errors.append(f"Found {len(webp_in_zip)} WebP files in ZIP: {webp_in_zip[:3]}")
-            if broken_img_refs:
-                errors.append(f"Found {len(broken_img_refs)} broken image references: {broken_img_refs[:3]}")
-            if broken_font_refs:
-                errors.append(f"Found {len(broken_font_refs)} broken font references: {broken_font_refs[:3]}")
+                warnings.append(f"Found {len(webp_in_zip)} WebP files in ZIP: {webp_in_zip[:3]}")
             if xhtml_with_script:
-                errors.append(f"Found {len(xhtml_with_script)} XHTML files still containing scripts: {xhtml_with_script[:3]}")
+                warnings.append(f"Found {len(xhtml_with_script)} XHTML files still containing scripts: {xhtml_with_script[:3]}")
             if xhtml_missing_structure:
                 errors.append(
                     f"Found {len(xhtml_missing_structure)} generated XHTML files missing doctype/html/head/body: {xhtml_missing_structure[:3]}"
                 )
             if script_items:
-                errors.append(f"Found {len(script_items)} JavaScript files: {script_items[:3]}")
+                warnings.append(f"Found {len(script_items)} JavaScript files: {script_items[:3]}")
 
             if book_type == "comic":
                 explicit_layout_metas = ["fixed-layout", "book-type"]
@@ -270,7 +318,7 @@ def validate_epub(epub_path: str, book_type: str = "") -> List[str]:
                             f"Comic has {len(meaningful_missing_viewport)} pages without viewport: {meaningful_missing_viewport[:3]}"
                         )
 
-            if "mimetype" in zf.namelist():
+            if "mimetype" in names:
                 mimetype_info = zf.getinfo("mimetype")
                 if mimetype_info.compress_type != zipfile.ZIP_STORED:
                     warnings.append("mimetype should be stored without compression")
@@ -282,7 +330,7 @@ def validate_epub(epub_path: str, book_type: str = "") -> List[str]:
     except Exception as exc:
         errors.append(f"Validation raised an exception: {exc}")
 
-    return errors + warnings
+    return errors + [ValidationIssue(message, "compatibility", "warning") for message in warnings]
 
 
 def validate_and_raise(epub_path: str, book_type: str = "") -> None:

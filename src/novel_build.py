@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections import deque
-from collections.abc import Callable
+from collections import Counter, deque
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Optional, Protocol, TypeVar
@@ -105,6 +105,17 @@ def select_readable_chapters(
     if not selected:
         raise RuntimeError("No readable chapters matched the requested range")
     return selected
+
+
+def missing_chapter_titles(selected: list[TChapter], chapters: list[NovelChapter]) -> tuple[str, ...]:
+    actual = Counter(chapter.source_url for chapter in chapters if not chapter.is_volume)
+    missing = []
+    for entry in selected:
+        if actual[entry.url]:
+            actual[entry.url] -= 1
+        else:
+            missing.append(entry.title)
+    return tuple(missing)
 
 
 def read_novel_chapters(
@@ -239,6 +250,18 @@ def build_novel_epubs(
     options: NovelBuildOptions,
     log: LogCallback = _default_log,
 ) -> list[str]:
+    return list(iter_novel_epubs(source, options, log))
+
+
+def iter_novel_epubs(
+    source: NovelSource,
+    options: NovelBuildOptions,
+    log: LogCallback = _default_log,
+    *,
+    on_book=None,
+    on_validation=None,
+    check_active=None,
+) -> Iterator[str]:
     if options.split_volumes and options.output_path:
         raise ValueError("按卷独立导出时请用 --output-dir 指定输出文件夹。")
     log(f"Reading {source.display_name} source data")
@@ -255,17 +278,22 @@ def build_novel_epubs(
         front_matter_overrides=options.front_matter_overrides,
     )
     if options.split_volumes:
-        read_books = getattr(source, "read_books", None)
+        read_books = source.iter_books if hasattr(type(source), "iter_books") else getattr(source, "read_books", None)
         if read_books is None:
             raise ValueError("当前书源不支持按卷独立导出。")
         books = read_books(options.book_url, read_options, split=True)
     else:
         books = [source.read(options.book_url, read_options)]
     log("Converting source data to Kindle EPUB")
-    converter = KindleNovelEpubConverter(log)
+    converter = KindleNovelEpubConverter(log, on_validation=on_validation, check_active=check_active)
     conversion = EpubConversionOptions(
         output_path=options.output_path,
         output_dir=options.output_dir,
         validate_output=options.validate_output,
     )
-    return [converter.convert(book, conversion) for book in books]
+    for book in books:
+        if on_book:
+            on_book(book)
+        path = converter.convert(book, conversion)
+        del book
+        yield path

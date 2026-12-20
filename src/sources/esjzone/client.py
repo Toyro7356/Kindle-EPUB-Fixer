@@ -16,7 +16,7 @@ import lxml.etree as etree
 
 from ...novel_html import document
 
-from ..transport import DownloadBudget, source_opener, source_request
+from ..transport import DownloadBudget, NetworkPolicy, source_request
 from .html_utils import _text
 
 
@@ -57,13 +57,14 @@ class EsjzoneClient:
         cookie: str = "",
         timeout: int = 30,
         throttle_seconds: float = 0.25,
+        network: NetworkPolicy = NetworkPolicy(),
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.cookie = _clean_cookie_header(cookie)
         self.timeout = timeout
         self.throttle_seconds = throttle_seconds
-        self._opener = source_opener()
-        self._budget = DownloadBudget()
+        self._opener = network.opener(HOSTS | {"i.meee.com.tw"})
+        self._budget = DownloadBudget(network)
         self._last_request = 0.0
         self._throttle_lock = threading.Lock()
 

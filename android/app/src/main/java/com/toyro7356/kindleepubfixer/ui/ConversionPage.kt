@@ -203,7 +203,9 @@ fun ConversionPage(
             }
         }
         val outputs = state.outputs.filter { output -> libraryState.books.any { it.id == output.id } }
-        if (outputs.isNotEmpty()) item("output") { SectionTitle("转制完成") }
+        if (outputs.isNotEmpty()) item("output") {
+            SectionTitle(if (state.partialDetails.isEmpty()) "转制完成" else "部分完成 · ${state.partialDetails}")
+        }
         items(outputs, key = { it.id }) { book ->
             Panel { DetailRow(R.drawable.ic_done, book.name, "查看文件与日志") { onDetails(book.id) } }
         }

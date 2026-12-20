@@ -4,7 +4,21 @@ using System.Text.Json;
 
 namespace KindleEpubFixer.WinUI.Services;
 
-public sealed record BackendProgress(string Status, int Progress, string? Output);
+public sealed record BackendProgress(string Status, int Progress, string? Output, string? PartialDetails = null)
+{
+    internal static string? PartialMessage(JsonElement result)
+    {
+        if (!result.TryGetProperty("status", out var state) || state.GetString() != "partial") return null;
+        var messages = new List<string>();
+        if (result.TryGetProperty("missing_chapters", out var missing) && missing.GetArrayLength() > 0)
+        {
+            messages.Add($"缺少 {missing.GetArrayLength()} 章（{string.Join("、", missing.EnumerateArray().Take(3).Select(item => item.GetString()))}）");
+        }
+        if (result.TryGetProperty("errors", out var errors) && errors.GetArrayLength() > 0)
+            messages.Add(errors[0].GetString() ?? "校验未通过");
+        return messages.Count == 0 ? "请查看任务日志" : string.Join("。", messages);
+    }
+}
 public sealed record MasiroPurchasePlan(int ChapterCount, int TotalCost, int? AccountBalance, bool LoggedIn = true);
 public sealed record SourceVolume(string Id, string Title, int ChapterCount, string FirstChapterTitle, string FrontMatterDetection);
 public sealed record SourceResourceLink(string Label, string Url);
@@ -35,6 +49,7 @@ public sealed class BackendRunner
         string? userAgent,
         bool autoPurchase,
         int? maxPurchaseCost,
+        int? approvedCount,
         int? maxChapters,
         int? chapterStart,
         int? chapterEnd,
@@ -58,6 +73,11 @@ public sealed class BackendRunner
                 maxChapters,
                 chapterStart,
                 chapterEnd);
+            if (approvedCount is int count)
+            {
+                psi.ArgumentList.Add("--novel-approved-chapters");
+                psi.ArgumentList.Add(count.ToString());
+            }
             foreach (var id in volumeIds)
             {
                 psi.ArgumentList.Add("--novel-volume");
@@ -139,13 +159,15 @@ public sealed class BackendRunner
     }
 
     public async Task<SourceCatalog> UnlockLightNovelResourcesAsync(
-        string bookUrl, string cookie, IReadOnlyList<string> resources, int budget,
+        string bookUrl, string cookie, IReadOnlyList<string> resources, int budget, int approvedCount,
         Action<string> onLog, CancellationToken cancellationToken)
     {
         return await WithCookieFileAsync(cookie, cancellationToken, async cookieFile =>
         {
             var psi = CreateNovelStartInfo("lightnovel", bookUrl, null, cookieFile, null, true, budget, null, null, null);
             psi.ArgumentList.Add("--lightnovel-unlock-resources");
+            psi.ArgumentList.Add("--novel-approved-chapters");
+            psi.ArgumentList.Add(approvedCount.ToString());
             AddResourceArguments(psi, resources);
             SourceCatalog? catalog = null;
             await RunAsync(psi, onLog, _ => { }, cancellationToken, onCatalog: result => catalog = result);
@@ -247,6 +269,43 @@ public sealed class BackendRunner
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
     }
 
+    private sealed class CancellationSignal : IDisposable
+    {
+        private readonly string _signal = Path.Combine(Path.GetTempPath(), $"epub-cancel-{Guid.NewGuid():N}");
+        private readonly CancellationTokenRegistration _registration;
+
+        public CancellationSignal(Process process, CancellationToken token)
+        {
+            process.StartInfo.Environment["KINDLE_EPUB_FIXER_CANCEL_FILE"] = _signal;
+            _registration = token.Register(() =>
+            {
+                try { File.WriteAllText(_signal, "cancel"); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                _ = StopIfUnresponsive(process);
+            });
+        }
+
+        private static async Task StopIfUnresponsive(Process process)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            try
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+
+        public void Dispose()
+        {
+            _registration.Dispose();
+            try { File.Delete(_signal); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     private static async Task<string> RunAsync(
         ProcessStartInfo psi,
         Action<string> onLog,
@@ -260,29 +319,17 @@ public sealed class BackendRunner
         using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
         cancellationToken.ThrowIfCancellationRequested();
+        using var cancellation = new CancellationSignal(process, cancellationToken);
         process.Start();
-        using var cancellation = cancellationToken.Register(() =>
-        {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-            }
-            catch (InvalidOperationException)
-            {
-                // The backend exited before it could be cancelled.
-            }
-        });
         var stderr = process.StandardError.ReadToEndAsync();
         var outputPath = string.Empty;
         string? backendError = null;
+        string? partialDetails = null;
 
         string? line;
-        while ((line = await process.StandardOutput.ReadLineAsync(cancellationToken)) is not null)
+        while ((line = await process.StandardOutput.ReadLineAsync()) is not null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested) continue;
             if (string.IsNullOrWhiteSpace(line))
             {
                 continue;
@@ -310,6 +357,12 @@ public sealed class BackendRunner
                         break;
                     case "done":
                         outputPath = root.GetProperty("output").GetString() ?? outputPath;
+                        partialDetails = BackendProgress.PartialMessage(root);
+                        if (partialDetails is not null)
+                        {
+                            onLog($"[Warning] 部分完成。{partialDetails}");
+                            onProgress(new BackendProgress("部分完成", 100, outputPath, partialDetails));
+                        }
                         if (onOutputs is not null && root.TryGetProperty("outputs", out var outputs))
                         {
                             onOutputs(outputs.EnumerateArray().Select(item => item.GetString()!)
@@ -343,13 +396,15 @@ public sealed class BackendRunner
             }
         }
 
-        await process.WaitForExitAsync(cancellationToken);
+        await process.WaitForExitAsync();
+        cancellationToken.ThrowIfCancellationRequested();
         var error = (await stderr).Trim();
+        if (process.ExitCode == 130) throw new OperationCanceledException();
         if (!string.IsNullOrEmpty(backendError))
         {
             throw new InvalidOperationException(backendError);
         }
-        if (process.ExitCode != 0)
+        if (process.ExitCode != 0 && !(process.ExitCode == 3 && partialDetails is not null))
         {
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? $"Backend exited with code {process.ExitCode}" : error);
         }

@@ -1,9 +1,14 @@
 param(
-    [string]$Configuration = "Release"
+    [string]$Configuration = "Release",
+    [ValidateSet("onefile", "onedir")][string]$BackendLayout = "onedir",
+    [switch]$Isolated
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$dist = if ($Isolated) { Join-Path $root "build\isolated-installer" } else { Join-Path $root "dist" }
+$backendOutput = Join-Path $root ("build\packaged-backend-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $dist -Force | Out-Null
 $localDotnet = Join-Path $root ".dotnet\dotnet.exe"
 $dotnet = if (Test-Path $localDotnet) { $localDotnet } else { "dotnet" }
 $dotnetCliHome = Join-Path $root "build\dotnet-cli-home"
@@ -41,7 +46,7 @@ if (-not $sdkList) {
     throw "No .NET SDK found. Run: powershell -ExecutionPolicy Bypass -File tools\install_dotnet_sdk.ps1"
 }
 
-& "$root\.venv\Scripts\python.exe" "$root\build_backend.py"
+& "$root\.venv\Scripts\python.exe" "$root\build_backend.py" --layout $BackendLayout --output $backendOutput
 if ($LASTEXITCODE -ne 0) {
     throw "Backend build failed with exit code $LASTEXITCODE"
 }
@@ -71,9 +76,14 @@ foreach ($resource in @("App.xbf", "SetupWindow.xbf", "KindleEpubFixer.SetupUI.p
     Copy-Item -LiteralPath (Join-Path $setupTarget.Trim() $resource) -Destination $setupPublish -Force
 }
 
-$payloadRoot = Join-Path $root "dist\InstallerPayload"
-Remove-Item -LiteralPath $payloadRoot -Recurse -Force -ErrorAction SilentlyContinue
-$legacySingleExe = Join-Path $root "dist\Kindle EPUB Fixer.exe"
+$payloadRoot = Join-Path $dist "InstallerPayload"
+if (Test-Path -LiteralPath $payloadRoot) {
+    if ((Resolve-Path -LiteralPath $payloadRoot).Path -ne [IO.Path]::GetFullPath((Join-Path $dist "InstallerPayload"))) {
+        throw "Unsafe payload directory"
+    }
+    Remove-Item -LiteralPath $payloadRoot -Recurse -Force
+}
+$legacySingleExe = Join-Path $dist "Kindle EPUB Fixer.exe"
 Remove-Item -LiteralPath $legacySingleExe -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $payloadRoot -Force | Out-Null
 
@@ -88,7 +98,15 @@ $compiledViews = Join-Path $buildRoot "Views"
 if (Test-Path $compiledViews) {
     Copy-Item -LiteralPath $compiledViews -Destination (Join-Path $payloadRoot "Views") -Recurse -Force
 }
-Copy-Item (Join-Path $root "dist\KindleEpubFixer.Backend.exe") $payloadRoot -Force
+if ($BackendLayout -eq "onedir") {
+    $backendRoot = Join-Path $backendOutput "KindleEpubFixer.Backend"
+    if (-not (Test-Path -LiteralPath (Join-Path $backendRoot "_internal\base_library.zip"))) {
+        throw "Missing backend runtime"
+    }
+    Copy-Item -LiteralPath $backendRoot -Destination (Join-Path $payloadRoot "Backend") -Recurse -Force
+} else {
+    Copy-Item -LiteralPath (Join-Path $backendOutput "KindleEpubFixer.Backend.exe") -Destination $payloadRoot -Force
+}
 Copy-Item (Join-Path $root "fonts") (Join-Path $payloadRoot "fonts") -Recurse -Force
 foreach ($asset in @("app.ico", "app-dark.ico", "app.png", "app-dark.png")) {
     $sourceIcon = Join-Path $root "native\KindleEpubFixer.WinUI\Assets\$asset"
@@ -107,15 +125,15 @@ if (-not (Test-Path $csc)) {
 }
 
 $launcherIcon = Join-Path $root "native\KindleEpubFixer.WinUI\Assets\app.ico"
-$payloadZip = Join-Path $root "dist\KindleEpubFixer.Payload.zip"
+$payloadZip = Join-Path $dist "KindleEpubFixer.Payload.zip"
 Remove-Item -LiteralPath $payloadZip -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $payloadRoot "*") -DestinationPath $payloadZip -CompressionLevel Optimal
 
 $installerSource = Join-Path $root "tools\Installer.cs"
 $setupLauncher = Join-Path $root "tools\SetupLauncher.cs"
 $installerManifest = Join-Path $root "tools\Installer.manifest"
-$installerExe = Join-Path $root "dist\KindleEpubFixer.Setup.exe"
-$versionedInstallerExe = Join-Path $root "dist\KindleEpubFixer-$version-Setup.exe"
+$installerExe = Join-Path $dist "KindleEpubFixer.Setup.exe"
+$versionedInstallerExe = Join-Path $dist "KindleEpubFixer-$version-Setup.exe"
 $setupZip = Join-Path $root "build\SetupUI.zip"
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -140,7 +158,7 @@ try {
     } finally { $archive.Dispose() }
 } finally { $setupStream.Dispose() }
 
-$builtSetup = Join-Path $root "build\KindleEpubFixer.Setup.exe"
+$builtSetup = Join-Path $dist "KindleEpubFixer.Setup.exe"
 & $csc /nologo /target:winexe /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
     "/win32icon:$launcherIcon" "/win32manifest:$installerManifest" "/resource:$payloadZip,KindleEpubFixer.Payload.zip" `
     "/resource:$setupZip,SetupUI.zip" "/out:$builtSetup" $installerSource $setupLauncher
@@ -148,12 +166,13 @@ if ($LASTEXITCODE -ne 0) {
     throw "Installer build failed with exit code $LASTEXITCODE"
 }
 Copy-Item -LiteralPath $builtSetup -Destination $versionedInstallerExe -Force
-Copy-Item -LiteralPath $builtSetup -Destination $installerExe -Force
 $checksum = (Get-FileHash -LiteralPath $versionedInstallerExe -Algorithm SHA256).Hash.ToLowerInvariant()
 [System.IO.File]::WriteAllText("$versionedInstallerExe.sha256", "$checksum  $([System.IO.Path]::GetFileName($versionedInstallerExe))" + [Environment]::NewLine)
 Remove-Item -LiteralPath $payloadZip -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $payloadRoot -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath (Join-Path $root "dist\KindleEpubFixer.Backend.exe") -ErrorAction SilentlyContinue
+if ((Resolve-Path -LiteralPath $backendOutput).Path.StartsWith((Join-Path $root "build\packaged-backend-"), [StringComparison]::OrdinalIgnoreCase)) {
+    Remove-Item -LiteralPath $backendOutput -Recurse -Force
+}
 
 Write-Host "Native WinUI build finished:"
 Write-Host $publishRoot

@@ -7,7 +7,15 @@ from collections.abc import Callable
 
 import lxml.etree as etree
 
-from .html_utils import _detail_value, _first_attr, _first_text, _has_class, _inner_html, _text
+from .html_utils import (
+    _detail_value,
+    _first_attr,
+    _first_text,
+    _has_chapter_content,
+    _has_class,
+    _inner_html,
+    _text,
+)
 from .models import EsjzoneBookInfo, EsjzoneChapterRef, EsjzoneSearchResult
 
 
@@ -151,7 +159,12 @@ def extract_chapter_html(doc: etree._Element) -> str:
         "and contains(concat(' ', normalize-space(@class), ' '), ' j_d_post_content ')]"
     )
     if not content_nodes:
-        content_nodes = doc.xpath("//article|//main")
+        content_nodes = doc.xpath(
+            "//*[self::div or self::article or self::main]"
+            "[contains(concat(' ', normalize-space(@class), ' '), ' forum-content ')]"
+        )
     if not content_nodes:
-        return "<p></p>"
+        raise RuntimeError("ESJZone chapter content was not found")
+    if not _has_chapter_content(content_nodes[0]):
+        raise RuntimeError("ESJZone chapter content is empty")
     return _inner_html(content_nodes[0])

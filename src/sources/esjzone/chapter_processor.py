@@ -13,7 +13,7 @@ from ...utils import LogCallback
 from ..transport import image_type
 from .assets import _decode_data_image, _image_source
 from .client import EsjzoneClient
-from .html_utils import _inner_html, _normalise_blank_blocks
+from .html_utils import _has_chapter_content, _inner_html, _normalise_blank_blocks
 
 
 class EsjzoneChapterProcessor:
@@ -33,17 +33,17 @@ class EsjzoneChapterProcessor:
         wrapper = fragment(raw_html)
         self._remove_unsafe_nodes(wrapper)
 
-        head_css = self._apply_scrambled_font(wrapper, page_doc, assets)
         self._collect_images(wrapper, chapter_url, chapter_index, assets)
-
         _normalise_blank_blocks(wrapper)
+        if not _has_chapter_content(wrapper):
+            return "", ()
+
+        head_css = self._apply_scrambled_font(wrapper, page_doc, assets)
         return _inner_html(wrapper), head_css
 
     def _remove_unsafe_nodes(self, wrapper: etree._Element) -> None:
         for bad in wrapper.xpath(".//script|.//style|.//iframe|.//form|.//link[starts-with(translate(@href, 'DATA', 'data'), 'data:text/css')]"):
-            parent = bad.getparent()
-            if parent is not None:
-                parent.remove(bad)
+            bad.drop_tree()
 
     def _apply_scrambled_font(
         self,
@@ -82,9 +82,10 @@ class EsjzoneChapterProcessor:
         assets: list[NovelAsset],
     ) -> None:
         image_counter = 0
-        for img in wrapper.xpath(".//img[@src or @data-src or @data-original or @data-lazy-src or @srcset or @data-srcset]"):
+        for img in wrapper.xpath(".//img"):
             src = _image_source(img)
             if not src:
+                img.drop_tree()
                 continue
             decoded = _decode_data_image(src) if src.startswith("data:") else None
             if decoded:
@@ -96,9 +97,7 @@ class EsjzoneChapterProcessor:
                     suffix, media_type = image_type(data)
                 except Exception as exc:
                     self.log(f"[Warning] Image download failed: {image_url}: {exc}")
-                    parent = img.getparent()
-                    if parent is not None:
-                        parent.remove(img)
+                    img.drop_tree()
                     continue
             image_counter += 1
             asset_id = f"chapter-{chapter_index:04d}-{image_counter:03d}"

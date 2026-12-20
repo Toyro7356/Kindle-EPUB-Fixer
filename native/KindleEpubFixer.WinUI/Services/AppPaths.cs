@@ -62,6 +62,12 @@ public static class AppPaths
     {
         get
         {
+            var bundled = Path.Combine(AppBaseDirectory, "Backend", "KindleEpubFixer.Backend.exe");
+            if (File.Exists(bundled))
+            {
+                return bundled;
+            }
+
             var local = Path.Combine(AppBaseDirectory, "KindleEpubFixer.Backend.exe");
             if (File.Exists(local))
             {
@@ -72,6 +78,11 @@ public static class AppPaths
             while (probe is not null)
             {
                 var candidate = Path.Combine(probe.FullName, "dist", "KindleEpubFixer.Backend.exe");
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+                candidate = Path.Combine(probe.FullName, "dist", "KindleEpubFixer.Backend", "KindleEpubFixer.Backend.exe");
                 if (File.Exists(candidate))
                 {
                     return candidate;

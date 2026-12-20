@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import lxml.etree as etree
 
-from ...novel_build import NovelBuildOptions, build_novel_epub, read_novel_chapters, select_readable_chapters
+from ...novel_build import NovelBuildOptions, build_novel_epub, missing_chapter_titles, read_novel_chapters, select_readable_chapters
 from ...novel_source import NovelAsset, NovelBook, NovelReadOptions, NovelSearchResult
 from ...utils import LogCallback, _default_log
 from ..transport import image_type
@@ -31,6 +31,7 @@ class MasiroReader:
         self.log = log
         self.auto_purchase = auto_purchase
         self.max_purchase_cost = max_purchase_cost
+        self.approved_count: int | None = None
         self.chapter_processor = MasiroChapterProcessor(client, log)
         self._purchase_lock = threading.Lock()
         self._purchase_attempted_ids: set[int] = set()
@@ -46,6 +47,7 @@ class MasiroReader:
         cover = self._download_cover(info)
         selected = select_readable_chapters(info.chapters, options)
         purchase_plan = self.purchase_plan(selected, info.account_balance)
+        skipped = ()
         if self.auto_purchase:
             self._validate_purchase_plan(purchase_plan)
             if purchase_plan.chapter_count:
@@ -54,6 +56,7 @@ class MasiroReader:
                     f"maximum {purchase_plan.total_cost} coin(s)"
                 )
         else:
+            skipped = tuple(chapter.title for chapter in selected if chapter.cost > 0)
             selected = [chapter for chapter in selected if chapter.cost <= 0]
             if purchase_plan.chapter_count:
                 self.log(
@@ -97,6 +100,8 @@ class MasiroReader:
             cover=cover,
             assets=assets,
             chapters=chapters,
+            missing_chapters=missing_chapter_titles(selected, chapters),
+            skipped_chapters=skipped,
         )
 
     def fetch_book_info(self, book_url: str) -> MasiroBookInfo:
@@ -124,6 +129,8 @@ class MasiroReader:
         )
 
     def _validate_purchase_plan(self, plan: MasiroPurchasePlan) -> None:
+        if self.approved_count is not None and (plan.total_cost != self.max_purchase_cost or plan.chapter_count != self.approved_count):
+            raise RuntimeError("报价已变化，请重新确认费用")
         if plan.chapter_count == 0:
             return
         if self.max_purchase_cost is None or self.max_purchase_cost < 0:
@@ -245,6 +252,7 @@ class MasiroSource:
         *,
         auto_purchase: bool = False,
         max_purchase_cost: int | None = None,
+        approved_count: int | None = None,
     ) -> None:
         self.reader = MasiroReader(
             client,
@@ -252,6 +260,7 @@ class MasiroSource:
             auto_purchase=auto_purchase,
             max_purchase_cost=max_purchase_cost,
         )
+        self.reader.approved_count = approved_count
 
     def search(self, keyword: str, page: int = 1) -> list[NovelSearchResult]:
         del keyword, page

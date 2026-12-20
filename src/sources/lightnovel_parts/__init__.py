@@ -1,0 +1,1 @@
+"""LightNovel.fun adapter components."""

@@ -2,23 +2,12 @@
 
 from __future__ import annotations
 
-import html as html_lib
 import re
 
 import lxml.etree as etree
 
-
-def _text(value: object) -> str:
-    return re.sub(r"\s+", " ", str(value or "")).strip()
-
-
-def _inner_html(element: etree._Element) -> str:
-    chunks: list[str] = []
-    if element.text:
-        chunks.append(html_lib.escape(element.text))
-    for child in element:
-        chunks.append(etree.tostring(child, encoding="unicode", method="xml"))
-    return "".join(chunks).strip()
+from ..content import _inner_html, _text
+from .assets import _image_source
 
 
 def _first_text(root: etree._Element, xpath: str) -> str:
@@ -68,6 +57,16 @@ def _detail_value(doc: etree._Element, *labels: str) -> str:
     return ""
 
 
+def _has_chapter_content(node: etree._Element) -> bool:
+    if not isinstance(node.tag, str) or node.tag in {"script", "style", "iframe", "form"}:
+        return False
+    if node.tag == "img":
+        return bool(_image_source(node))
+    if node.tag in {"svg", "video", "audio"} or (node.text or "").strip():
+        return True
+    return any((child.tail or "").strip() or _has_chapter_content(child) for child in node)
+
+
 def _is_empty_block(element: etree._Element) -> bool:
     if not isinstance(element.tag, str) or element.tag.lower() not in {"p", "div"}:
         return False
@@ -92,15 +91,11 @@ def _normalise_blank_blocks(wrapper: etree._Element) -> None:
 
         if len(run) >= 2:
             keeper = run[0]
-            keeper.clear()
+            keeper.clear(keep_tail=True)
             keeper.tag = "p"
             keeper.set("class", "scene-break")
             keeper.text = "\u00a0"
             for extra in run[1:]:
-                parent = extra.getparent()
-                if parent is not None:
-                    parent.remove(extra)
+                extra.drop_tree()
         else:
-            parent = run[0].getparent()
-            if parent is not None:
-                parent.remove(run[0])
+            run[0].drop_tree()

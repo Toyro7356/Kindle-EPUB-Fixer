@@ -2,25 +2,23 @@
 
 from dataclasses import asdict
 import json
-import os
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
 from fontTools.ttLib import TTCollection, TTFont
 
-from src.core import process_epub
-from src.font_handler import clear_font_caches
-from src.novel_build import NovelBuildOptions, build_novel_epubs, select_readable_chapters
+from src import source_service
+from src.task_context import TaskConfig
+from src.tasks import RepairRequest, run_task
 from src.novel_source import NovelReadOptions
 from src.source_registry import create_novel_source
 from src.sources.esjzone.client import HOSTS as ESJ_HOSTS
 from src.sources.lightnovel import HOSTS as LIGHT_HOSTS
 from src.sources.masiro.client import HOSTS as MASIRO_HOSTS
-from src.sources.transport import https_host, source_opener
+from src.sources.transport import https_host, NetworkPolicy
 
 HOSTS = {"esjzone": ESJ_HOSTS, "masiro": MASIRO_HOSTS, "lightnovel": LIGHT_HOSTS}
-ASSET_HOSTS = {"esjzone": {"i.meee.com.tw"}}
 
 
 class Stopped(BaseException):
@@ -86,25 +84,39 @@ def _options(request):
     )
 
 
-def _quote(source, url, options, split, resources):
-    if source.source_id == "lightnovel":
-        return asdict(source.preview_purchase(url, options, split=split, resource_ids=resources))
-    if source.source_id != "masiro" or resources:
-        raise ValueError("当前书源不支持解锁")
-    info = source.reader.fetch_book_info(url)
-    chapters = select_readable_chapters(info.chapters, options)
-    return asdict(source.reader.purchase_plan(chapters, info.account_balance))
+def _task(request, directory, log, cookie, config):
+    def on_progress(event):
+        if event.phase == "log":
+            log(event.message)
+
+    result = run_task(request, progress=on_progress, stopped=log.callback.stopped, config=config)
+    if result.status == "cancelled":
+        raise Stopped()
+    if result.status == "failed":
+        raise ValueError(result.errors[0])
+    response = {"outputs": [str(Path(path).resolve().relative_to(directory)) for path in result.outputs]}
+    if result.status == "partial" or result.warnings or result.skipped_chapters:
+        response["status"] = result.status
+        for key in ("missing_chapters", "skipped_chapters", "warnings", "errors"):
+            response[key] = [_safe_message(value, cookie) for value in getattr(result, key)]
+    return response
+
+
+def _safe_message(value, cookie):
+    if (cookie and cookie in value) or re.search(r"cookie|security[_-]?key|csrf|authorization|token=", value, re.I):
+        return "登录状态不可用，请重新登录"
+    return re.sub(r"https?://\S+", "[链接]", value)[:400]
 
 
 def _run(request, cookie, agent, log):
     operation = request["operation"]
+    config = TaskConfig(request["work"], (request["fonts"],) if request.get("fonts") else ())
     if operation == "font":
         return {"name": _font_name(Path(request["path"]))}
     if operation == "repair":
         output = Path(request["output"]) / "book.epub"
         log("正在分析书籍结构")
-        process_epub(request["input"], str(output), log, strict_package=True, check_active=log.check)
-        return {"outputs": [output.name]}
+        return _task(RepairRequest(request["input"], str(output)), output.parent.resolve(), log, cookie, config)
 
     key = request["source"]
     url = request.get("url", "").strip()
@@ -133,56 +145,35 @@ def _run(request, cookie, agent, log):
         raise ValueError("请选择资源并确认解锁费用")
     source = create_novel_source(
         key, cookie=cookie, user_agent=agent, log=log,
+        network=NetworkPolicy(virtual_dns=True, check_active=log.check),
+        approved_count=approved["chapter_count"] if approved else None,
         auto_purchase=approved is not None,
         max_purchase_cost=approved["total_cost"] if approved else None,
     )
-    client = source.client if key == "lightnovel" else source.reader.client
-    client._opener = source_opener(virtual_hosts=HOSTS[key] | ASSET_HOSTS.get(key, set()))
-    client._budget.check_active = log.check
     if operation == "session":
-        return {"logged_in": client.verify_session()}
+        return {"logged_in": source.client.verify_session()}
     if operation == "search":
-        results = source.search(request["keyword"].strip(), page=max(1, request.get("page", 1)))
-        return {"results": [asdict(entry) for entry in results]}
+        return {"results": source_service.search(source, request["keyword"], request.get("page", 1))}
     if operation == "catalog":
         if key == "lightnovel":
-            volumes, posts = source.inspect_catalog(url)
-            if not volumes and posts is None:
-                raise ValueError("未找到可读取的分卷，请检查详情页地址、站点状态或登录权限")
-            return _catalog(volumes, posts)
-        info = source.reader.fetch_book_info(url)
-        if not any(not chapter.is_volume for chapter in info.chapters):
-            raise ValueError("未找到可读取的章节，请检查详情页地址、站点状态或登录权限")
-        return {"title": info.title, "author": info.author, "description": info.description,
-                "chapters": [{"title": entry.title, "cost": getattr(entry, "cost", 0)}
-                             for entry in info.chapters if not entry.is_volume]}
-    if operation == "quote" or approved is not None:
-        quote = _quote(source, url, options, split, resources)
-        if operation == "quote":
-            return quote
-        if (any(quote[field] != approved[field] for field in ("total_cost", "chapter_count"))
-                or not quote.get("logged_in", True)):
-            raise ValueError("报价或登录状态已变化，请重新确认")
+            return _catalog(*source_service.catalog(source, url, volumes=True))
+        return source_service.catalog(source, url)
+    if operation == "quote":
+        return source_service.quote(source, url, options, split, resources)
+    if approved is not None:
+        source_service.confirm(source, url, options, approved, split, resources)
         log.check()
     if operation == "unlock":
         return _catalog(*source.unlock_resources(url, resources))
     if operation != "convert":
         raise ValueError("无效的操作")
     directory = Path(request["output"]).resolve()
-    outputs = build_novel_epubs(source, NovelBuildOptions(
-        book_url=url, output_dir=str(directory), split_volumes=split, **asdict(options)
-    ), log)
-    return {"outputs": [str(Path(result).resolve().relative_to(directory)) for result in outputs]}
+    task = source_service.export_request(source, url, options, directory=str(directory), split=split)
+    return _task(task, directory, log, cookie, config)
 
 
 def execute(payload, cookie, agent, callback):
     request = json.loads(payload)
-    os.environ["KINDLE_EPUB_FIXER_TEMP_DIR"] = request["work"]
-    if "fonts" in request and os.environ.get("KINDLE_EPUB_FIXER_FONT_DIRS") != request["fonts"]:
-        os.environ["KINDLE_EPUB_FIXER_FONT_DIRS"] = request["fonts"]
-        clear_font_caches()
-    if request["operation"] == "repair":
-        clear_font_caches()
     log = Progress(callback)
     try:
         log.check()
@@ -191,9 +182,5 @@ def execute(payload, cookie, agent, callback):
     except Stopped:
         response = {"cancelled": True}
     except Exception as error:
-        message = str(error)
-        if (cookie and cookie in message) or re.search(r"cookie|security[_-]?key|csrf|authorization|token=", message, re.I):
-            message = "登录状态不可用，请重新登录"
-        message = re.sub(r"https?://\S+", "[链接]", message)
-        response = {"error": message[:400] or "处理失败，请检查文件或书源"}
+        response = {"error": _safe_message(str(error), cookie) or "处理失败，请检查文件或书源"}
     return json.dumps(response, ensure_ascii=False)

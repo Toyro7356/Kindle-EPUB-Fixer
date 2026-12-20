@@ -18,7 +18,7 @@ import lxml.etree as etree
 
 from ...novel_html import document
 
-from ..transport import DownloadBudget, source_opener, source_request
+from ..transport import DownloadBudget, NetworkPolicy, source_request
 
 
 HOSTS = {"masiro.me", "www.masiro.me", "masi.ro", "www.masi.ro"}
@@ -71,6 +71,7 @@ class MasiroClient:
         timeout: int = 30,
         throttle_seconds: float = 1.25,
         rate_limit_callback: Callable[[float], None] | None = None,
+        network: NetworkPolicy = NetworkPolicy(),
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.cookie = _clean_cookie_header(cookie)
@@ -78,8 +79,8 @@ class MasiroClient:
         self.timeout = timeout
         self.throttle_seconds = throttle_seconds
         self.rate_limit_callback = rate_limit_callback
-        self._opener = source_opener()
-        self._budget = DownloadBudget()
+        self._opener = network.opener(HOSTS)
+        self._budget = DownloadBudget(network)
         self._last_request = 0.0
         self._blocked_until = 0.0
         self._throttle_lock = threading.Lock()

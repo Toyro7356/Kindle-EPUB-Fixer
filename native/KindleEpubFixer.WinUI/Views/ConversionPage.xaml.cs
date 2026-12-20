@@ -219,7 +219,7 @@ public sealed partial class ConversionPage : UserControl
                         }
                         StatusText.Text = "正在解锁 EPUB 资源…";
                         var refreshed = await _backend.UnlockLightNovelResourcesAsync(
-                            url, cookie, selectedPosts, quote.TotalCost, message => AppendLog(message), cancellation.Token);
+                            url, cookie, selectedPosts, quote.TotalCost, quote.ChapterCount, message => AppendLog(message), cancellation.Token);
                         posts = refreshed.ResourcePosts ?? throw new InvalidOperationException("资源目录已变化，请重新读取。");
                     }
                     return;
@@ -234,6 +234,7 @@ public sealed partial class ConversionPage : UserControl
 
             var autoPurchase = IsMasiro && AutoPurchaseBox.IsChecked == true;
             int? approvedCost = null;
+            int? approvedCount = null;
             if (IsLightNovel)
             {
                 StatusText.Text = "正在查询所选卷的阅读权限…";
@@ -246,6 +247,7 @@ public sealed partial class ConversionPage : UserControl
                     }
                     autoPurchase = true;
                     approvedCost = quote.TotalCost;
+                    approvedCount = quote.ChapterCount;
                 }
             }
             else if (autoPurchase)
@@ -264,9 +266,11 @@ public sealed partial class ConversionPage : UserControl
                     return;
                 }
                 approvedCost = plan.TotalCost;
+                approvedCount = plan.ChapterCount;
             }
 
             var hasWarnings = false;
+            string? partialDetails = null;
             var outputs = await _backend.BuildNovelAsync(
                 source.SourceId,
                 url,
@@ -275,6 +279,7 @@ public sealed partial class ConversionPage : UserControl
                 userAgent,
                 autoPurchase,
                 approvedCost,
+                approvedCount,
                 maxChapters,
                 chapterStart,
                 chapterEnd,
@@ -293,6 +298,7 @@ public sealed partial class ConversionPage : UserControl
                 },
                 progress =>
                 {
+                    partialDetails ??= progress.PartialDetails;
                     if (!cancellation.IsCancellationRequested && progress.Progress < 100 && !string.IsNullOrWhiteSpace(progress.Status))
                     {
                         StatusText.Text = progress.Status;
@@ -305,6 +311,11 @@ public sealed partial class ConversionPage : UserControl
             foreach (var path in outputs)
             {
                 AppendLog($"已保存 {path}");
+            }
+            if (partialDetails is not null)
+            {
+                ShowResult($"部分完成，已保存 {outputs.Count} 个 EPUB", partialDetails, InfoBarSeverity.Warning);
+                return;
             }
             ShowResult(hasWarnings ? $"{resultTitle}，请查看日志中的提示" : resultTitle,
                 outputs.Count == 1 ? _lastOutput : Path.GetDirectoryName(_lastOutput) ?? "",

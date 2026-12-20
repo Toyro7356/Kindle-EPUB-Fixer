@@ -171,7 +171,9 @@ The web-novel path is split into reusable layers:
 - `source_registry.py`: maps source ids such as `esjzone` to source adapters.
 - `sources/esjzone/`: ESJZone adapter package with client, parser, asset, chapter processor, model, and source modules.
 - `sources/masiro/`: authenticated Masiro adapter with Cookie/User-Agent HTTP access, detail and chapter parsing, and image packaging.
-- `sources/lightnovel.py`: LightNovel.fun session validation, volume discovery, paid-content quotes and unlocks, novel reading, and EPUB resource-post inspection.
+- `sources/lightnovel.py` retains the adapter entry point, volume orchestration and compatible imports. `lightnovel_parts/` contains client, models, parsing, front matter and purchase checks.
+- `sources/content.py` provides the common image and HTML helpers. Each adapter keeps its own selectors, authentication and allowed skips.
+- `tasks.py` returns output files, missing chapters, skipped chapters, errors and warnings. See [共享任务接口](ENGINE_TASKS.md). Independent volumes are written one at a time.
 - `novel_epub.py`: site-independent EPUB writer.
 
 A future website should implement a source adapter that returns `NovelBook` data and should reuse the shared chapter scheduler and EPUB writer instead of duplicating conversion logic.

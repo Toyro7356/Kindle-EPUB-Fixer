@@ -4,20 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from . import __version__
-from .core import process_epub
-from .esjzone import EsjzoneBuildOptions, build_esjzone_epub, search_esjzone
-from .masiro import MasiroBuildOptions, build_masiro_epub, preview_masiro_purchase
-from .novel_build import NovelBuildOptions, build_novel_epubs
+from . import __version__, source_service
+from .tasks import RepairRequest, TaskCancelled, TaskResult, run_task
 from .novel_source import NovelReadOptions
 from .source_registry import create_novel_source
 from .sources.lightnovel import LightNovelSource
+from .sources.transport import NetworkPolicy
 
 
 def _emit(event: str, **payload: Any) -> None:
@@ -68,6 +67,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--novel-cookie", help="Raw Cookie header value for the website novel source")
     parser.add_argument("--novel-cookie-file", help="Path to a text file containing the website novel source Cookie header")
     parser.add_argument("--novel-user-agent", help="Browser User-Agent paired with the website login Cookie")
+    parser.add_argument("--novel-approved-chapters", type=int)
     parser.add_argument("--novel-auto-purchase", action="store_true", help="Allow supported sources to purchase selected chapters")
     parser.add_argument("--novel-max-purchase-cost", type=int, help="Hard coin budget for automatic chapter purchases")
     parser.add_argument("--esjzone-url", help="ESJZone book detail URL to fetch and convert")
@@ -94,16 +94,60 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _cancel_requested():
+    cancel_file = os.environ.get("KINDLE_EPUB_FIXER_CANCEL_FILE")
+    return bool(cancel_file and Path(cancel_file).exists())
+
+
+def _check_active():
+    if _cancel_requested():
+        raise TaskCancelled()
+
+
+def _run_request(request) -> None:
+    def progress(event):
+        if event.phase == "log":
+            _emit("log", message=event.message)
+
+    _report(run_task(request, progress=progress, stopped=_cancel_requested))
+
+
+def _report(result: TaskResult) -> None:
+    data = asdict(result)
+    data["output"] = result.outputs[0] if result.outputs else ""
+    if result.status in ("success", "partial"):
+        label = "部分完成" if result.status == "partial" else "完成"
+        _emit("progress", status=label, progress=100, output=data["output"])
+        _emit("done", **data)
+        if result.status == "partial":
+            raise SystemExit(3)
+    else:
+        message = result.errors[0] if result.errors else "已取消"
+        _emit("error", message=message, **data)
+        raise SystemExit(130 if result.status == "cancelled" else 1)
+
+
 def main() -> None:
+    try:
+        _dispatch()
+    except (KeyboardInterrupt, TaskCancelled):
+        _report(TaskResult(status="cancelled"))
+
+
+def _dispatch() -> None:
     args = _parse_args()
     if args.version:
         _emit("version", version=__version__)
         return
 
+    _check_active()
+    network = NetworkPolicy(check_active=_check_active)
+
     if args.lightnovel_check_session:
         try:
             source = create_novel_source(
                 "lightnovel",
+                network=network,
                 cookie=args.novel_cookie or _read_optional_text(args.novel_cookie_file),
                 user_agent=args.novel_user_agent or "",
             )
@@ -119,22 +163,32 @@ def main() -> None:
                 raise ValueError("Missing required argument: --novel-source")
             source = create_novel_source(
                 args.novel_source,
+                network=network,
                 cookie=args.novel_cookie or _read_optional_text(args.novel_cookie_file),
                 user_agent=args.novel_user_agent or "",
                 auto_purchase=args.novel_auto_purchase,
                 max_purchase_cost=args.novel_max_purchase_cost,
             )
-            results = source.search(args.novel_search, page=args.novel_page)
+            results = source_service.search(source, args.novel_search, args.novel_page)
             _emit(
                 "search_results",
                 source=source.source_id,
                 count=len(results),
-                results=[result.__dict__ for result in results],
+                results=results,
             )
             return
         except Exception as exc:
             _emit("error", message=str(exc))
             sys.exit(1)
+
+    if not args.novel_url and args.masiro_url and not args.masiro_preview:
+        args.novel_source, args.novel_url = "masiro", args.masiro_url
+        args.novel_cookie, args.novel_cookie_file = args.masiro_cookie, args.masiro_cookie_file
+        args.novel_user_agent = args.masiro_user_agent
+        args.novel_auto_purchase, args.novel_max_purchase_cost = args.masiro_auto_purchase, args.masiro_max_purchase_cost
+    if not args.novel_url and args.esjzone_url and not args.esjzone_search:
+        args.novel_source, args.novel_url = "esjzone", args.esjzone_url
+        args.novel_cookie, args.novel_cookie_file = args.esjzone_cookie, args.esjzone_cookie_file
 
     if args.novel_url or args.novel_list_volumes or args.novel_volume or args.novel_split_volumes or args.lightnovel_front_matter:
         try:
@@ -150,11 +204,13 @@ def main() -> None:
 
             source = create_novel_source(
                 args.novel_source,
+                network=network,
                 cookie=args.novel_cookie or _read_optional_text(args.novel_cookie_file),
                 user_agent=args.novel_user_agent or "",
                 auto_purchase=args.novel_auto_purchase,
                 max_purchase_cost=args.novel_max_purchase_cost,
                 log=log,
+                approved_count=args.novel_approved_chapters if args.novel_auto_purchase else None,
             )
             if (args.novel_list_volumes or args.novel_volume or args.novel_split_volumes or args.lightnovel_preview
                 or args.lightnovel_resource or args.lightnovel_unlock_resources or args.lightnovel_front_matter) and not isinstance(source, LightNovelSource):
@@ -165,20 +221,27 @@ def main() -> None:
                 if not volume or mode not in ("on", "off") or volume in front_matter_overrides:
                     raise ValueError("卷首设置应为 VOLUME=on 或 VOLUME=off，同一卷只能设置一次。")
                 front_matter_overrides[volume] = mode == "on"
+            selection = NovelReadOptions(
+                max_chapters=args.max_chapters, chapter_start=chapter_start, chapter_end=chapter_end,
+                chapter_workers=args.chapter_workers, slow_chapter_workers=args.slow_chapter_workers,
+                chapter_timeout_seconds=args.chapter_timeout, slow_chapter_timeout_seconds=args.slow_chapter_timeout,
+                chapter_retries=args.chapter_retries, volume_ids=tuple(args.novel_volume),
+                front_matter_overrides=front_matter_overrides,
+            )
+            resources = tuple(args.lightnovel_resource)
             if args.lightnovel_preview:
-                plan = source.preview_purchase(
-                    args.novel_url, NovelReadOptions(
-                        max_chapters=args.max_chapters, chapter_start=chapter_start, chapter_end=chapter_end,
-                        volume_ids=tuple(args.novel_volume),
-                    ), split=args.novel_split_volumes, resource_ids=tuple(args.lightnovel_resource),
-                )
-                _emit("purchase_plan", **asdict(plan))
+                _emit("purchase_plan", **source_service.quote(source, args.novel_url, selection,
+                                                               args.novel_split_volumes, resources))
                 return
+            if args.novel_auto_purchase and args.novel_approved_chapters is not None:
+                approval = {"chapter_count": args.novel_approved_chapters, "total_cost": args.novel_max_purchase_cost}
+                source_service.confirm(source, args.novel_url, selection, approval, args.novel_split_volumes, resources)
+                _check_active()
             if args.novel_list_volumes or args.lightnovel_unlock_resources:
                 if args.lightnovel_unlock_resources:
                     volumes, resource_posts = source.unlock_resources(args.novel_url, tuple(args.lightnovel_resource))
                 else:
-                    volumes, resource_posts = source.inspect_catalog(args.novel_url)
+                    volumes, resource_posts = source_service.catalog(source, args.novel_url, volumes=True)
                 _emit("volumes", volumes=[{
                     "id": volume.id, "title": volume.title, "chapter_count": volume.chapter_count,
                     "first_chapter_title": volume.first_chapter_title,
@@ -188,35 +251,14 @@ def main() -> None:
                 return
 
             _emit("progress", status="Reading novel source", progress=5)
-            outputs = build_novel_epubs(
-                source,
-                NovelBuildOptions(
-                    book_url=args.novel_url,
-                    output_path=args.output,
-                    output_dir=args.output_dir,
-                    max_chapters=args.max_chapters,
-                    chapter_start=chapter_start,
-                    chapter_end=chapter_end,
-                    validate_output=True,
-                    chapter_workers=args.chapter_workers,
-                    slow_chapter_workers=args.slow_chapter_workers,
-                    chapter_timeout_seconds=args.chapter_timeout,
-                    slow_chapter_timeout_seconds=args.slow_chapter_timeout,
-                    chapter_retries=args.chapter_retries,
-                    volume_ids=tuple(args.novel_volume),
-                    split_volumes=args.novel_split_volumes,
-                    front_matter_overrides=front_matter_overrides,
-                ),
-                log=log,
-            )
-            _emit("progress", status="Done", progress=100, output=outputs[0])
-            _emit("done", output=outputs[0], outputs=outputs)
+            _run_request(source_service.export_request(source, args.novel_url, selection, output=args.output,
+                                                       directory=args.output_dir, split=args.novel_split_volumes))
             return
         except Exception as exc:
             _emit("error", message=str(exc))
             sys.exit(1)
 
-    if args.masiro_url:
+    if args.masiro_url and args.masiro_preview:
         try:
             range_start, range_end = _parse_chapter_range(args.chapter_range)
             chapter_start = args.chapter_start or range_start
@@ -226,37 +268,10 @@ def main() -> None:
             def log(message: str) -> None:
                 _emit("log", message=message)
 
-            options = MasiroBuildOptions(
-                book_url=args.masiro_url,
-                output_path=args.output,
-                output_dir=args.output_dir,
-                cookie=args.masiro_cookie,
-                cookie_file=args.masiro_cookie_file,
-                user_agent=args.masiro_user_agent,
-                auto_purchase=args.masiro_auto_purchase,
-                max_purchase_cost=args.masiro_max_purchase_cost,
-                max_chapters=args.max_chapters,
-                chapter_start=chapter_start,
-                chapter_end=chapter_end,
-                chapter_workers=args.chapter_workers,
-                slow_chapter_workers=args.slow_chapter_workers,
-                chapter_timeout_seconds=args.chapter_timeout,
-                slow_chapter_timeout_seconds=args.slow_chapter_timeout,
-                chapter_retries=args.chapter_retries,
-            )
-            if args.masiro_preview:
-                plan = preview_masiro_purchase(options)
-                _emit(
-                    "purchase_plan",
-                    chapter_count=plan.chapter_count,
-                    total_cost=plan.total_cost,
-                    account_balance=plan.account_balance,
-                )
-                return
-
-            output_path = build_masiro_epub(options, log=log)
-            _emit("progress", status="完成", progress=100, output=output_path)
-            _emit("done", output=output_path)
+            source = create_novel_source("masiro", cookie=args.masiro_cookie or _read_optional_text(args.masiro_cookie_file),
+                                         user_agent=args.masiro_user_agent or "", log=log, network=network)
+            options = NovelReadOptions(max_chapters=args.max_chapters, chapter_start=chapter_start, chapter_end=chapter_end)
+            _emit("purchase_plan", **source_service.quote(source, args.masiro_url, options))
             return
         except Exception as exc:
             _emit("error", message=str(exc))
@@ -264,53 +279,15 @@ def main() -> None:
 
     if args.esjzone_search:
         try:
-            results = search_esjzone(
-                args.esjzone_search,
-                page=args.esjzone_page,
-                cookie=args.esjzone_cookie or "",
-                cookie_file=args.esjzone_cookie_file,
-            )
+            source = create_novel_source("esjzone", network=network,
+                                         cookie=args.esjzone_cookie or _read_optional_text(args.esjzone_cookie_file))
+            results = source.search_esjzone(args.esjzone_search, page=args.esjzone_page)
             _emit(
                 "search_results",
                 source="esjzone",
                 count=len(results),
                 results=[result.__dict__ for result in results],
             )
-            return
-        except Exception as exc:
-            _emit("error", message=str(exc))
-            sys.exit(1)
-
-    if args.esjzone_url:
-        try:
-            range_start, range_end = _parse_chapter_range(args.chapter_range)
-            chapter_start = args.chapter_start or range_start
-            chapter_end = args.chapter_end or range_end
-            _emit("progress", status="抓取书籍信息", progress=5)
-
-            def log(message: str) -> None:
-                _emit("log", message=message)
-
-            output_path = build_esjzone_epub(
-                EsjzoneBuildOptions(
-                    book_url=args.esjzone_url,
-                    output_path=args.output,
-                    output_dir=args.output_dir,
-                    cookie=args.esjzone_cookie,
-                    cookie_file=args.esjzone_cookie_file,
-                    max_chapters=args.max_chapters,
-                    chapter_start=chapter_start,
-                    chapter_end=chapter_end,
-                    chapter_workers=args.chapter_workers,
-                    slow_chapter_workers=args.slow_chapter_workers,
-                    chapter_timeout_seconds=args.chapter_timeout,
-                    slow_chapter_timeout_seconds=args.slow_chapter_timeout,
-                    chapter_retries=args.chapter_retries,
-                ),
-                log=log,
-            )
-            _emit("progress", status="完成", progress=100, output=output_path)
-            _emit("done", output=output_path)
             return
         except Exception as exc:
             _emit("error", message=str(exc))
@@ -332,12 +309,7 @@ def main() -> None:
     try:
         _emit("progress", status="分析中", progress=8)
 
-        def log(message: str) -> None:
-            _emit("log", message=message)
-
-        output_path = process_epub(str(input_path), output_target, log=log)
-        _emit("progress", status="完成", progress=100, output=output_path)
-        _emit("done", output=output_path)
+        _run_request(RepairRequest(str(input_path), output_target))
     except Exception as exc:
         _emit("error", message=str(exc))
         sys.exit(1)

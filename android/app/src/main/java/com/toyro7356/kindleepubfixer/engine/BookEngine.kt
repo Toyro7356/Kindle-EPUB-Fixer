@@ -35,6 +35,14 @@ class BookEngine(private val context: Context) {
         val data = JSONObject(response.toString())
         if (data.optBoolean("cancelled")) throw CancellationException()
         if (data.has("error")) error(data.getString("error"))
+        if (data.optString("status") == "partial") {
+            val missing = data.optJSONArray("missing_chapters")
+            val count = missing?.length() ?: 0
+            val reason = if (count > 0) "缺少 $count 章（${missing?.optString(0)}）"
+                else data.optJSONArray("errors")?.optString(0).orEmpty().ifBlank { "请检查任务日志" }
+            data.put("partialDetails", reason)
+            callbacks.report("部分完成。$reason")
+        }
         return data
     }
 }
