@@ -30,13 +30,13 @@ def https_host(url: str) -> str:
     return host
 
 
-def _public_connection(address, timeout, source_address, *, virtual_hosts=frozenset()):
+def _public_connection(address, timeout, source_address, *, virtual_hosts=frozenset(), blocked_address_hint=""):
     # Connect to the exact validated IP. TLS still authenticates the original name.
     host, port = address
     error = None
     for *_, sockaddr in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
         ip = ipaddress.ip_address(sockaddr[0])
-        proxy_route = port == 443 and host in virtual_hosts and ip in VIRTUAL_DNS_RANGE
+        proxy_route = port == 443 and host.lower() in virtual_hosts and ip in VIRTUAL_DNS_RANGE
         if (not ip.is_global and not proxy_route) or ip.is_multicast or ip.is_reserved or (
             ip.version == 6 and ip.is_site_local
         ):
@@ -47,22 +47,23 @@ def _public_connection(address, timeout, source_address, *, virtual_hosts=frozen
             error = exc
     if error:
         raise error
-    raise ValueError("禁止访问本机或内部网络地址")
+    raise ValueError(blocked_address_hint or "禁止访问本机或内部网络地址")
 
 
 class _PublicHTTPSConnection(http.client.HTTPSConnection):
-    def __init__(self, *args, virtual_hosts=frozenset(), **kwargs):
+    def __init__(self, *args, connect, **kwargs):
         super().__init__(*args, **kwargs)
-        self._create_connection = partial(_public_connection, virtual_hosts=virtual_hosts)
+        self._create_connection = connect
 
 
 class _HTTPSHandler(HTTPSHandler):
-    def __init__(self, virtual_hosts):
+    def __init__(self, virtual_hosts, blocked_address_hint):
         super().__init__()
-        self.virtual_hosts = frozenset(virtual_hosts)
+        self.connect = partial(_public_connection, virtual_hosts=frozenset(virtual_hosts),
+                               blocked_address_hint=blocked_address_hint)
 
     def https_open(self, req):
-        return self.do_open(_PublicHTTPSConnection, req, context=self._context, virtual_hosts=self.virtual_hosts)
+        return self.do_open(_PublicHTTPSConnection, req, context=self._context, connect=self.connect)
 
 
 class _Redirects(HTTPRedirectHandler):
@@ -82,9 +83,10 @@ class _Redirects(HTTPRedirectHandler):
         return redirect
 
 
-def source_opener(*, virtual_hosts=frozenset()):
-    # A proxy could resolve the host a second time, bypassing the address check.
-    return build_opener(ProxyHandler({}), _HTTPSHandler(virtual_hosts), _Redirects())
+def source_opener(*, virtual_hosts=frozenset(), allow_all_addresses=False, blocked_address_hint=""):
+    # Desktop opt-in uses standard TLS and OS resolution for every host, including redirected assets.
+    https = HTTPSHandler() if allow_all_addresses else _HTTPSHandler(virtual_hosts, blocked_address_hint)
+    return build_opener(ProxyHandler({}), https, _Redirects())
 
 
 def source_request(url: str, headers: dict, hosts: set[str], cookie: str, data=None, *, document=False) -> Request:
@@ -104,9 +106,15 @@ class NetworkPolicy:
     virtual_dns: bool = False
     check_active: Callable[[], None] | None = None
     download_limit: int = MAX_DOWNLOAD_BYTES
+    allow_all_addresses: bool = False
+    blocked_address_hint: str = ""
 
     def opener(self, hosts):
-        return source_opener(virtual_hosts=frozenset(hosts) if self.virtual_dns else frozenset())
+        return source_opener(
+            virtual_hosts=hosts if self.virtual_dns else (),
+            allow_all_addresses=self.allow_all_addresses,
+            blocked_address_hint=self.blocked_address_hint,
+        )
 
 
 class DownloadBudget:

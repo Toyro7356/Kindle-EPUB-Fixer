@@ -11,10 +11,10 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>3.0.0-beta3</Version>
+    <Version>3.0.0-beta4</Version>
     <AssemblyVersion>3.0.0.0</AssemblyVersion>
-    <FileVersion>3.0.0.3</FileVersion>
-    <InformationalVersion>3.0.0-beta3</InformationalVersion>
+    <FileVersion>3.0.0.4</FileVersion>
+    <InformationalVersion>3.0.0-beta4</InformationalVersion>
     <Product>Kindle EPUB Fixer</Product>
     <Description>Kindle EPUB Fixer 安装程序</Description>
   </PropertyGroup>

@@ -52,6 +52,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", help="Output directory")
     parser.add_argument("--version", action="store_true", help="Print backend version event")
     parser.add_argument("--novel-source", help="Website novel source id: esjzone, masiro or lightnovel")
+    parser.add_argument("--allow-fake-ip", action="store_true",
+                        help="Allow sources and external assets to resolve to any IP, including local addresses (Mihomo Fake IP)")
     parser.add_argument("--novel-url", help="Book detail URL to fetch and convert with --novel-source")
     parser.add_argument("--novel-list-volumes", action="store_true", help="List the volumes in a LightNovel.fun book")
     parser.add_argument("--lightnovel-check-session", action="store_true", help="Check whether LightNovel.fun accepts the supplied Cookie")
@@ -141,7 +143,11 @@ def _dispatch() -> None:
         return
 
     _check_active()
-    network = NetworkPolicy(check_active=_check_active)
+    network = NetworkPolicy(
+        allow_all_addresses=args.allow_fake_ip,
+        check_active=_check_active,
+        blocked_address_hint="已拦截非公网地址。若使用 Mihomo 等代理，请在「设置 → 网络」中开启「兼容 Fake IP」后重试。",
+    )
 
     if args.lightnovel_check_session:
         try:

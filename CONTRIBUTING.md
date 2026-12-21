@@ -29,7 +29,7 @@ Recommended tag names:
 推荐 tag 命名：
 
 ```text
-v3.0.0-beta3
+v3.0.0-beta4
 v3.0.0
 ```
 
@@ -67,6 +67,10 @@ python -m src.backend_cli --help
 python -m src.backend_cli --novel-source esjzone --novel-search "keyword" --novel-page 1
 python -m src.backend_cli --novel-source lightnovel --novel-url "https://www.lightnovel.fun/cn/book/1338" --novel-list-volumes
 ```
+
+使用 Mihomo 的 Fake IP 模式时，可在 Windows 的「设置 → 网络」中开启「兼容 Fake IP」，或为单次书源命令添加 `--allow-fake-ip`。此选项默认关闭。开启后，书源、外部图片及图片重定向不受 IP 网段限制，任何图床域名都可解析到本机或内网。请仅转制可信内容。HTTPS 证书校验和书源 Cookie 隔离仍然生效。
+
+For Mihomo Fake IP mode, enable “兼容 Fake IP” under “设置 → 网络” on Windows or add `--allow-fake-ip` to a single backend command. This option is off by default. It allows sources, external images from any host, and image redirects to resolve to any IP, including loopback and private networks. Use it only with trusted content. HTTPS certificate checks and source cookie restrictions still apply.
 
 - [处理流程 / Processing](docs/PROCESS_FLOW.md) · [字体 / Fonts](fonts/README.md)
 - [Windows 安装器 / Installer](docs/INSTALLER.md) · [Android 构建与签名 / Android builds and signing](android/README.md)
@@ -112,7 +116,7 @@ Use short, concrete commit messages:
 fix: preserve embedded title fonts
 feat: add ESJZone EPUB importer
 docs: refresh bilingual release notes
-release: v3.0.0-beta3
+release: v3.0.0-beta4
 ```
 
 ## 发布 / Release
@@ -126,7 +130,7 @@ Tag prereleases on `beta` and stable releases on `main` after merging. Update al
 Sign and verify the APK locally first. The temporary tag points to the public APK outside the branch history. Actions checks the digest recorded in the signed release tag before attaching it. Omit the APK and digest for Windows-only releases.
 
 ```powershell
-$version = "3.0.0-beta3"
+$version = "3.0.0-beta4"
 $apk = "dist/android/KindleEpubFixer-$version-Android.apk"
 $digest = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
 $blob = git hash-object -w --no-filters -- $apk

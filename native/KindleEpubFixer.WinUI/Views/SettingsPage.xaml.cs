@@ -18,6 +18,7 @@ public sealed partial class SettingsPage : UserControl
         _window = window;
         InitializeComponent();
         ThemePicker.SelectedItem = ThemePicker.Items.OfType<ComboBoxItem>().First(item => Equals(item.Tag, window.Settings.Theme));
+        FakeIpToggle.IsOn = window.Settings.AllowFakeIp;
         try
         {
             foreach (var alias in window.Settings.LoadAliases())
@@ -55,6 +56,31 @@ public sealed partial class SettingsPage : UserControl
             ThemePicker.SelectedItem = ThemePicker.Items.OfType<ComboBoxItem>().First(item => Equals(item.Tag, previous));
             _loading = false;
             ShowError("无法保存应用主题", ex);
+        }
+    }
+
+    private void FakeIpToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        var settings = _window.Settings;
+        var previous = settings.AllowFakeIp;
+        settings.AllowFakeIp = FakeIpToggle.IsOn;
+        try
+        {
+            settings.SaveAppSettings();
+            SettingsResult.IsOpen = false;
+        }
+        catch (Exception ex)
+        {
+            settings.AllowFakeIp = previous;
+            _loading = true;
+            FakeIpToggle.IsOn = previous;
+            _loading = false;
+            ShowError("无法保存 Fake IP 设置", ex);
         }
     }
 

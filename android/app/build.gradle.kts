@@ -18,8 +18,8 @@ android {
         applicationId = "com.toyro7356.kindleepubfixer"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
-        versionName = "3.0.0-beta3"
+        versionCode = 6
+        versionName = "3.0.0-beta4"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

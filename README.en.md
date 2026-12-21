@@ -9,17 +9,17 @@
 
 Repair EPUBs that fail to send through Send to Kindle, lose images, or display garbled text. You can also save web novels as EPUBs by chapter or volume when you have permission to read and export them.
 
-## Download 3.0.0-beta3
+## Download 3.0.0-beta4
 
 | System | Download | Checksum |
 | --- | --- | --- |
-| Windows 10 / 11 · x64 | [Windows installer](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta3/KindleEpubFixer-3.0.0-beta3-Setup.exe) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta3/KindleEpubFixer-3.0.0-beta3-Setup.exe.sha256) |
-| Android 8.0 or later · arm64-v8a / x86_64 | [Signed APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta3/KindleEpubFixer-3.0.0-beta3-Android.apk) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta3/KindleEpubFixer-3.0.0-beta3-Android.apk.sha256) |
+| Windows 10 / 11 · x64 | [Windows installer](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta4/KindleEpubFixer-3.0.0-beta4-Setup.exe) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta4/KindleEpubFixer-3.0.0-beta4-Setup.exe.sha256) |
+| Android 8.0 or later · arm64-v8a / x86_64 | [Signed APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta4/KindleEpubFixer-3.0.0-beta4-Android.apk) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta4/KindleEpubFixer-3.0.0-beta4-Android.apk.sha256) |
 
-This is a [prerelease](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0-beta3). You can also download the [latest stable release](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/latest).
+This is a [prerelease](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0-beta4). You can also download the [latest stable release](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/latest).
 
 - **Windows** — Run the installer to update. Keep books outside the installation folder because the installer replaces its contents.
-- **Android** — Install directly over the public Beta 1 or Beta 2 APK. If you used a local debug build, save your books outside the app before uninstalling it. Uninstalling removes the app’s private copies and settings.
+- **Android** — Install directly over the public Beta 1, Beta 2, or Beta 3 APK. If you used a local debug build, save your books outside the app before uninstalling it. Uninstalling removes the app’s private copies and settings.
 
 ## Repair an EPUB
 
@@ -32,6 +32,8 @@ This is a [prerelease](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/t
 ## Convert a web novel
 
 On the conversion page, select a source, paste a book’s detail page URL, and sign in if prompted.
+
+**Using Mihomo on Windows?** If a source or illustration is blocked because it resolves to a non-public address, turn on “兼容 Fake IP” under “设置 → 网络” and retry. This option is off by default. It allows connections to any IP, including local and private addresses, so use it only with trusted content.
 
 | Source | Options |
 | --- | --- |

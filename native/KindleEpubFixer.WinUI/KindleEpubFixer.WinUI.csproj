@@ -6,10 +6,10 @@
     <RootNamespace>KindleEpubFixer.WinUI</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>3.0.0-beta3</Version>
+    <Version>3.0.0-beta4</Version>
     <AssemblyVersion>3.0.0.0</AssemblyVersion>
-    <FileVersion>3.0.0.3</FileVersion>
-    <InformationalVersion>3.0.0-beta3</InformationalVersion>
+    <FileVersion>3.0.0.4</FileVersion>
+    <InformationalVersion>3.0.0-beta4</InformationalVersion>
     <Product>Kindle EPUB Fixer</Product>
     <Authors>Kindle EPUB Fixer</Authors>
     <Company>Kindle EPUB Fixer</Company>

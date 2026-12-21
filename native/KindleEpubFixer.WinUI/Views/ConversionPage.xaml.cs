@@ -43,7 +43,6 @@ public sealed partial class ConversionPage : UserControl
         ["lk_security_key", "security_key", "lkSecurityKey", "pc_security_key"];
 
     private readonly MainWindow _window;
-    private readonly BackendRunner _backend = new();
     private CancellationTokenSource? _cancellation;
     private string? _lastOutput;
     private SourceLoginWindow? _loginWindow;
@@ -191,6 +190,7 @@ public sealed partial class ConversionPage : UserControl
                 throw new ArgumentException("请填写完整的输出文件夹路径，或使用「浏览…」选择。");
             }
 
+            var backend = new BackendRunner(_window.Settings.AllowFakeIp);
             var cookie = CookieBox.Password;
             var userAgent = IsMasiro ? UserAgentBox.Text.Trim() : "";
             IReadOnlyList<string> volumeIds = [];
@@ -199,7 +199,7 @@ public sealed partial class ConversionPage : UserControl
             if (IsLightNovel)
             {
                 StatusText.Text = "正在读取卷目录…";
-                var catalog = await _backend.ReadNovelCatalogAsync(source.SourceId, url, cookie, userAgent, cancellation.Token);
+                var catalog = await backend.ReadNovelCatalogAsync(source.SourceId, url, cookie, userAgent, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 if (catalog.ResourcePosts is not null)
                 {
@@ -212,13 +212,13 @@ public sealed partial class ConversionPage : UserControl
                             break;
                         }
                         StatusText.Text = "正在查询解锁费用…";
-                        var quote = await _backend.PreviewLightNovelPurchaseAsync(url, cookie, [], false, selectedPosts, cancellation.Token);
+                        var quote = await backend.PreviewLightNovelPurchaseAsync(url, cookie, [], false, selectedPosts, cancellation.Token);
                         if (!await ConfirmLightNovelPurchaseAsync(quote))
                         {
                             continue;
                         }
                         StatusText.Text = "正在解锁 EPUB 资源…";
-                        var refreshed = await _backend.UnlockLightNovelResourcesAsync(
+                        var refreshed = await backend.UnlockLightNovelResourcesAsync(
                             url, cookie, selectedPosts, quote.TotalCost, quote.ChapterCount, message => AppendLog(message), cancellation.Token);
                         posts = refreshed.ResourcePosts ?? throw new InvalidOperationException("资源目录已变化，请重新读取。");
                     }
@@ -238,7 +238,7 @@ public sealed partial class ConversionPage : UserControl
             if (IsLightNovel)
             {
                 StatusText.Text = "正在查询所选卷的阅读权限…";
-                var quote = await _backend.PreviewLightNovelPurchaseAsync(url, cookie, volumeIds, splitVolumes, [], cancellation.Token);
+                var quote = await backend.PreviewLightNovelPurchaseAsync(url, cookie, volumeIds, splitVolumes, [], cancellation.Token);
                 if (quote.ChapterCount > 0)
                 {
                     if (!await ConfirmLightNovelPurchaseAsync(quote))
@@ -253,7 +253,7 @@ public sealed partial class ConversionPage : UserControl
             else if (autoPurchase)
             {
                 StatusText.Text = "正在查询付费章节和所需金币…";
-                var plan = await _backend.PreviewMasiroPurchaseAsync(url, cookie, userAgent,
+                var plan = await backend.PreviewMasiroPurchaseAsync(url, cookie, userAgent,
                     maxChapters, chapterStart, chapterEnd, cancellation.Token);
                 if (plan.AccountBalance is int balance && plan.TotalCost > balance)
                 {
@@ -271,7 +271,7 @@ public sealed partial class ConversionPage : UserControl
 
             var hasWarnings = false;
             string? partialDetails = null;
-            var outputs = await _backend.BuildNovelAsync(
+            var outputs = await backend.BuildNovelAsync(
                 source.SourceId,
                 url,
                 directory.Length == 0 ? _window.Settings.DefaultOutputDirectory : directory,
@@ -847,7 +847,8 @@ public sealed partial class ConversionPage : UserControl
                 if (isLightNovel)
                 {
                     login.Status.Text = "正在验证轻之国度登录…";
-                    var loggedIn = await _backend.VerifyLightNovelSessionAsync(cookieText, sessionToken);
+                    var backend = new BackendRunner(_window.Settings.AllowFakeIp);
+                    var loggedIn = await backend.VerifyLightNovelSessionAsync(cookieText, sessionToken);
                     if (closed)
                     {
                         return;

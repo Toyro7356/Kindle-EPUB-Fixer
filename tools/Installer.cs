@@ -15,7 +15,7 @@ internal static partial class Installer
     internal const string AppExeName = "KindleEpubFixer.WinUI.exe";
     internal const string ResourceName = "KindleEpubFixer.Payload.zip";
     internal const string UninstallRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KindleEpubFixer";
-    internal const string Version = "3.0.0-beta3";
+    internal const string Version = "3.0.0-beta4";
 
     private static ZipArchive OpenPayload(Assembly package)
     {

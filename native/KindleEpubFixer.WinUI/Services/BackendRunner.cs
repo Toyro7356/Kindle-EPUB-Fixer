@@ -26,7 +26,7 @@ public sealed record SourceResourcePost(
     string VolumeTitle, string ChapterTitle, string ReaderUrl, string Access, int CoinPrice, IReadOnlyList<SourceResourceLink> Links, string ChapterId);
 public sealed record SourceCatalog(IReadOnlyList<SourceVolume> Volumes, IReadOnlyList<SourceResourcePost>? ResourcePosts);
 
-public sealed class BackendRunner
+public sealed class BackendRunner(bool allowFakeIp = false)
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
@@ -121,7 +121,7 @@ public sealed class BackendRunner
     {
         return await WithCookieFileAsync(cookie, cancellationToken, async cookieFile =>
         {
-            var psi = CreateBaseStartInfo();
+            var psi = CreateSourceStartInfo();
             psi.ArgumentList.Add("--lightnovel-check-session");
             if (cookieFile is not null)
             {
@@ -482,7 +482,17 @@ public sealed class BackendRunner
         return psi;
     }
 
-    private static ProcessStartInfo CreateNovelStartInfo(
+    private ProcessStartInfo CreateSourceStartInfo()
+    {
+        var psi = CreateBaseStartInfo();
+        if (allowFakeIp)
+        {
+            psi.ArgumentList.Add("--allow-fake-ip");
+        }
+        return psi;
+    }
+
+    private ProcessStartInfo CreateNovelStartInfo(
         string sourceId,
         string bookUrl,
         string? outputDirectory,
@@ -494,7 +504,7 @@ public sealed class BackendRunner
         int? chapterStart,
         int? chapterEnd)
     {
-        var psi = CreateBaseStartInfo();
+        var psi = CreateSourceStartInfo();
         psi.ArgumentList.Add("--novel-source");
         psi.ArgumentList.Add(sourceId);
         psi.ArgumentList.Add("--novel-url");
@@ -542,7 +552,7 @@ public sealed class BackendRunner
         return psi;
     }
 
-    private static ProcessStartInfo CreateMasiroPreviewStartInfo(
+    private ProcessStartInfo CreateMasiroPreviewStartInfo(
         string bookUrl,
         string? cookieFile,
         string? userAgent,
@@ -550,7 +560,7 @@ public sealed class BackendRunner
         int? chapterStart,
         int? chapterEnd)
     {
-        var psi = CreateBaseStartInfo();
+        var psi = CreateSourceStartInfo();
         psi.ArgumentList.Add("--masiro-url");
         psi.ArgumentList.Add(bookUrl);
         psi.ArgumentList.Add("--masiro-preview");

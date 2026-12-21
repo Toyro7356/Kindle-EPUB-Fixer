@@ -5,9 +5,9 @@
 
 # Kindle EPUB Fixer for Android
 
-[3.0.0-beta3 预发布下载](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0-beta3) · 版本代码 5 · [更新日志](../CHANGELOG.md)
+[3.0.0-beta4 预发布下载](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0-beta4) · 版本代码 6 · [更新日志](../CHANGELOG.md)
 
-已安装公开签名版 Beta 1 或 Beta 2 的设备可直接安装 Beta 3，应用 ID 和签名证书保持不变。无需卸载或清空书架数据。
+已安装公开签名版 Beta 1 至 Beta 3 的设备可直接升级到 Beta 4，应用 ID 和签名证书保持不变。无需卸载或清空书架数据。
 
 面向 Android 8.0 及以上的 64 位设备，支持 `arm64-v8a` 和 `x86_64`。应用使用 Kotlin、Jetpack Compose、Material 3 和 Android 17 的 SDK。智能修复直接在设备上运行与桌面共享的 Python 引擎。
 

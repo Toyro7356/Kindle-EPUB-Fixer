@@ -9,17 +9,17 @@
 
 修复 EPUB 中可能导致 Send to Kindle 发送失败、图片丢失或文字乱码的问题。也可以将有权阅读和导出的网络小说按章节或分卷保存为 EPUB。
 
-## 下载 3.0.0-beta3
+## 下载 3.0.0-beta4
 
 | 系统 | 安装包 | 校验 |
 | --- | --- | --- |
-| Windows 10 / 11 · x64 | [下载安装程序](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta3/KindleEpubFixer-3.0.0-beta3-Setup.exe) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta3/KindleEpubFixer-3.0.0-beta3-Setup.exe.sha256) |
-| Android 8.0 及以上 · arm64-v8a / x86_64 | [下载签名 APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta3/KindleEpubFixer-3.0.0-beta3-Android.apk) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta3/KindleEpubFixer-3.0.0-beta3-Android.apk.sha256) |
+| Windows 10 / 11 · x64 | [下载安装程序](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta4/KindleEpubFixer-3.0.0-beta4-Setup.exe) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta4/KindleEpubFixer-3.0.0-beta4-Setup.exe.sha256) |
+| Android 8.0 及以上 · arm64-v8a / x86_64 | [下载签名 APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta4/KindleEpubFixer-3.0.0-beta4-Android.apk) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta4/KindleEpubFixer-3.0.0-beta4-Android.apk.sha256) |
 
-这是[预发布版](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0-beta3)。需要稳定版可前往[最新正式版](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/latest)。
+这是[预发布版](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0-beta4)。需要稳定版可前往[最新正式版](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/latest)。
 
 - **Windows** 直接运行安装包即可更新。安装目录中的文件会被替换，请将电子书保存在其他目录。
-- **Android** 公开签名版 Beta 1 和 Beta 2 可直接覆盖升级。若使用本机调试版，请先将书架中的书另存到应用外，再卸载调试版。卸载会清除应用内的书籍和设置。
+- **Android** 公开签名版 Beta 1 至 Beta 3 可直接覆盖升级。若使用本机调试版，请先将书架中的书另存到应用外，再卸载调试版。卸载会清除应用内的书籍和设置。
 
 ## 修复 EPUB
 
@@ -32,6 +32,8 @@
 ## 转制网络小说
 
 在「转制」页选择书源，粘贴作品详情页地址，按提示登录。
+
+**Windows 使用 Mihomo 时**，如果书源或插图因非公网地址被拦截，可在「设置 → 网络」开启「兼容 Fake IP」后重新转制。该选项默认关闭。开启后允许连接任意 IP，包括本机和内网，请仅转制可信内容。
 
 | 书源 | 可以做什么 |
 | --- | --- |

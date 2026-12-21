@@ -2,6 +2,12 @@
 
 [简体中文](CHANGELOG.md) · **English** · [Downloads and usage](README.en.md) · [All releases](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases)
 
+## [3.0.0-beta4] - 2026-12-21
+
+- Windows adds a Fake IP option under Settings → Network for Mihomo and similar proxies. It supports illustrations from any image host, cross-domain redirects, and custom IP ranges.
+- The option is off by default. Enabling it allows HTTPS requests to local and private addresses, so use it only with trusted content. The app still verifies certificates and keeps source cookies off third-party image hosts.
+- The Windows theme picker, Fake IP switch, and font import button now share the same right edge. When the app blocks a non-public address, the message points to the new setting.
+
 ## [3.0.0-beta3] - 2026-12-20
 
 - Windows and Android now flag partial results and explain which chapters or essential resources are missing. Android marks repaired copies that need review in the bookshelf.

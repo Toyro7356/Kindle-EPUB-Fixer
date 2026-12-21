@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.client import IncompleteRead
 from io import BytesIO
 from pathlib import Path
+import socket
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -148,6 +149,56 @@ class SourceSecurityTests(unittest.TestCase):
         lookup.return_value = [(None, None, None, "", ("1.1.1.1", 443))]
         transport._public_connection(("cdn.example", 443), 5, None)
         connect.assert_called_once_with(("1.1.1.1", 443), 5, None)
+
+    @patch("src.sources.transport.socket.create_connection")
+    @patch("src.sources.transport.socket.getaddrinfo")
+    def test_restricted_network_policies_and_public_fallback(self, lookup, connect):
+        def answers(*addresses):
+            lookup.return_value = [(None, None, None, "", (ip, 443)) for ip in addresses]
+
+        policy = transport.NetworkPolicy(virtual_dns=True)
+        client = EsjzoneClient(network=policy, throttle_seconds=0)
+        for ip in ("127.0.0.1", "10.0.0.1", "192.168.0.2", "169.254.169.254", "::1", "fd00::1"):
+            answers(ip)
+            with self.subTest(ip=ip), self.assertRaisesRegex(ValueError, "禁止访问本机"):
+                client.get_bytes("/detail/1.html")
+        answers("198.19.255.254")
+        for host in ("198.19.255.254", "www.esjzone.cc.example", "masiro.me", "cdn.example"):
+            with self.subTest(host=host), self.assertRaisesRegex(ValueError, "禁止访问本机"):
+                client.get_bytes(f"https://{host}/cover.jpg")
+        disabled = EsjzoneClient(network=transport.NetworkPolicy(blocked_address_hint="enable Fake IP"), throttle_seconds=0)
+        with self.assertRaisesRegex(ValueError, "enable Fake IP"):
+            disabled.get_bytes("https://cdn.example/cover.jpg")
+        connect.assert_not_called()
+
+        connect.side_effect = ValueError("reached socket")
+        with self.assertRaisesRegex(ValueError, "reached socket"):
+            client.get_bytes("https://I.MEEE.COM.TW/cover.jpg")
+        self.assertEqual(connect.call_args.args[0], ("198.19.255.254", 443))
+        answers("198.18.0.12", "1.1.1.1")
+        with self.assertRaisesRegex(ValueError, "reached socket"):
+            disabled.get_bytes("/")
+        self.assertEqual(connect.call_args.args[0], ("1.1.1.1", 443))
+
+    @patch("socket.socket")
+    @patch("socket.getaddrinfo")
+    def test_desktop_opt_in_accepts_any_resolved_address_for_all_sources(self, lookup, sock):
+        policy = transport.NetworkPolicy(allow_all_addresses=True)
+        sock.return_value.connect.side_effect = ValueError("reached socket")
+        for cls in (EsjzoneClient, MasiroClient, LightNovelClient):
+            client = cls(network=policy)
+            client.throttle_seconds = 0
+            get = client.request if cls is LightNovelClient else client.get_bytes
+            for ip in ("198.18.1.2", "100.64.0.1", "10.2.3.4", "127.0.0.1", "fd00::7", "::1"):
+                with self.subTest(client=cls.__name__, ip=ip):
+                    family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+                    address = (ip, 443, 0, 0) if ":" in ip else (ip, 443)
+                    lookup.return_value = [(family, socket.SOCK_STREAM, 6, "", address)]
+                    with self.assertRaisesRegex(ValueError, "reached socket"):
+                        get("https://external.example/image.png")
+                    sock.return_value.connect.assert_called_with(address)
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                get("http://external.example/image.png")
 
     def test_invalid_images_and_truncated_bodies(self):
         with self.assertRaises(OSError):

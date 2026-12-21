@@ -9,6 +9,7 @@ public sealed class SettingsStore
 
     public string DefaultOutputDirectory { get; set; } = string.Empty;
     public string Theme { get; set; } = "system";
+    public bool AllowFakeIp { get; set; }
     public bool RememberEsjzoneCookie { get; set; }
     public string EsjzoneCookie { get; set; } = string.Empty;
     public bool RememberMasiroCookie { get; set; }
@@ -47,6 +48,7 @@ public sealed class SettingsStore
     {
         DefaultOutputDirectory = string.Empty;
         Theme = "system";
+        AllowFakeIp = false;
         RememberEsjzoneCookie = false;
         EsjzoneCookie = string.Empty;
         RememberMasiroCookie = false;
@@ -75,6 +77,8 @@ public sealed class SettingsStore
                     _ => "system",
                 };
             }
+            AllowFakeIp = doc.RootElement.TryGetProperty("allow_fake_ip", out var allowFakeIp)
+                && allowFakeIp.ValueKind == JsonValueKind.True;
             if (doc.RootElement.TryGetProperty("remember_esjzone_cookie", out var remember))
             {
                 RememberEsjzoneCookie = remember.ValueKind == JsonValueKind.True;
@@ -106,6 +110,7 @@ public sealed class SettingsStore
         {
             DefaultOutputDirectory = string.Empty;
             Theme = "system";
+            AllowFakeIp = false;
             RememberEsjzoneCookie = false;
             EsjzoneCookie = string.Empty;
             RememberMasiroCookie = false;
@@ -122,6 +127,7 @@ public sealed class SettingsStore
         {
             ["default_output_dir"] = DefaultOutputDirectory,
             ["theme"] = Theme,
+            ["allow_fake_ip"] = AllowFakeIp,
             ["remember_esjzone_cookie"] = RememberEsjzoneCookie,
             ["esjzone_cookie"] = RememberEsjzoneCookie ? EsjzoneCookie : string.Empty,
             ["remember_masiro_cookie"] = RememberMasiroCookie,

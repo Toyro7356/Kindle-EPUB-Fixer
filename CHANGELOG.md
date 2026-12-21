@@ -2,6 +2,12 @@
 
 **简体中文** · [English](CHANGELOG.en.md) · [下载与使用](README.md) · [全部版本](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases)
 
+## [3.0.0-beta4] - 2026-12-21
+
+- Windows 在「设置 → 网络」新增「兼容 Fake IP」。使用 Mihomo 等代理时，开启后可从任意图床下载插图，也支持跨域跳转和自定义 IP 网段。
+- 该选项默认关闭。开启后，书源和图片可通过 HTTPS 连接本机和内网，请仅转制可信内容。应用仍会验证证书，不会将书源 Cookie 发送给站外图床。
+- Windows 设置页的主题下拉框、Fake IP 开关和导入字体按钮统一靠右对齐。拦截非公网地址时会提示开关位置。
+
 ## [3.0.0-beta3] - 2026-12-20
 
 - Windows 和 Android 会将缺章或关键资源缺失的结果标为「部分完成」，并提示原因。Android 书架中的修复副本会标注「待检查」。
