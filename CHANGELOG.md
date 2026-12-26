@@ -2,6 +2,15 @@
 
 **简体中文** · [English](CHANGELOG.en.md) · [下载与使用](README.md) · [全部版本](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases)
 
+## [3.0.0-beta5] - 2026-12-26
+
+- 轻之国度、ESJZone 和真白萌共用分卷目录。可修改书名和卷名，按原站顺序合并或逐卷导出。合并时保留上级目录，没有可靠分卷时保留章节列表。
+- Windows、Android 和网页版共用命名规则。上下册、外传、版本和卷号范围会保留，手填名称优先。导出前可查看识别依据、置信度和冲突提示。
+- 修复 EPUB 时综合检查版式声明、正文、图片和实际使用的竖排样式。混排或语言证据不足时保留原标签和阅读方向，任务详情会说明判断依据。
+- 轻之国度减少普通首章被当作卷首的情况。只检测到简介时，优先保留已有的站点封面。
+- 新增[网页版便携包](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-PWA.zip)。解压后用 Python 3 运行 `python start.py`。支持网页转制、离线导入 HTML、批量修复、章节预览和书架备份。网页端不会购买或解锁章节。
+- Android 沿用原签名，公开签名版 Beta 1 至 Beta 4 可直接覆盖升级。
+
 ## [3.0.0-beta4] - 2026-12-21
 
 - Windows 在「设置 → 网络」新增「兼容 Fake IP」。使用 Mihomo 等代理时，开启后可从任意图床下载插图，也支持跨域跳转和自定义 IP 网段。

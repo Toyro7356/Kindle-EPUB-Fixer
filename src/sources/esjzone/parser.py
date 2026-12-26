@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import html as html_lib
+from collections import Counter
 from collections.abc import Callable
+from hashlib import sha256
+from urllib.parse import urlsplit
 
 import lxml.etree as etree
 
+from ...novel_catalog import Folder
 from .html_utils import (
     _detail_value,
     _first_attr,
@@ -73,9 +77,15 @@ def parse_book_info(
 ) -> EsjzoneBookInfo:
     title = _first_text(
         doc,
-        "//div[contains(concat(' ', normalize-space(@class), ' '), ' book-detail ')]/h2/text()"
-        "|//h2/text()",
+        "//*[contains(concat(' ', normalize-space(@class), ' '), ' book-detail ')]"
+        "/descendant-or-self::*[self::h1 or self::h2]",
     )
+    title_basis = "ESJZone 书籍详情区"
+    title_conflicts = ()
+    if not title:
+        title = _first_text(doc, "//h2") or _first_text(doc, "//h1")
+        title_basis = "页面通用标题"
+        title_conflicts = ("缺少书籍详情区标题，可能包含站点名称",)
     author = _detail_value(doc, "作者")
     cover = _first_attr(doc, "//div[contains(@class, 'col-md-3')]//img[1]/@src")
     if "empty" in cover:
@@ -114,6 +124,8 @@ def parse_book_info(
         word_count=word_count,
         latest_chapter=latest,
         chapters=chapters,
+        title_basis=title_basis,
+        title_conflicts=title_conflicts,
     )
 
 
@@ -121,33 +133,63 @@ def parse_chapters(
     doc: etree._Element,
     resolve_url: Callable[[str], str],
 ) -> list[EsjzoneChapterRef]:
-    nodes = doc.xpath("//*[@id='chapterList']//*[self::a or self::p or self::summary]")
     chapters: list[EsjzoneChapterRef] = []
     seen_urls: set[str] = set()
-    for node in nodes:
-        tag = node.tag.lower() if isinstance(node.tag, str) else ""
-        class_attr = node.get("class") or ""
-        is_volume = tag in {"p", "summary"} or _has_class(class_attr, "non")
+    occurrences = Counter()
+
+    def heading(node, parents: tuple[Folder, ...]) -> tuple[Folder, ...]:
         title = _text(node.get("data-title") or node.text_content())
-        href = node.get("href") or ""
-        url = resolve_url(href) if href else ""
+        if not title:
+            return parents
+        parent_id = parents[-1].id if parents else ""
+        # ESJZone headings often have no ID. Keep IDs stable when unrelated sections move.
+        key = (parent_id, title)
+        occurrences[key] += 1
+        digest = sha256(f"{parent_id}/{title}/{occurrences[key]}".encode()).hexdigest()[:16]
+        folder = Folder(f"esj-{digest}", title, parent_id, f"目录 {node.tag} 标题")
+        return (*parents, folder)
 
-        if is_volume:
-            continue
-        if not title or not url or url in seen_urls:
-            continue
+    def add(link, parents):
+        title = _text(link.get("data-title") or link.text_content())
+        href = (link.get("href") or "").strip()
+        if not title or not href or href.startswith("#") or _has_class(link.get("class", ""), "non"):
+            return
+        url = resolve_url(href)
+        if not url or url in seen_urls:
+            return
         seen_urls.add(url)
-        chapters.append(EsjzoneChapterRef(title=title, url=url, is_volume=False))
+        key = parents[-1].id if parents else ""
+        chapter_id = urlsplit(url).path.rsplit("/", 1)[-1].removesuffix(".html")
+        chapters.append(EsjzoneChapterRef(title, url, id=chapter_id, volume_id=key, parent_id=key,
+                                          folders=parents))
 
-    if chapters:
-        return chapters
+    def visit(container, parents=()):
+        current = parents
+        for node in container:
+            if not isinstance(node.tag, str):
+                continue
+            tag = node.tag.lower()
+            if tag == "details":
+                # A summary owns only its details subtree. Restore the outer heading afterwards.
+                visit(node, current)
+            elif tag == "summary":
+                current = heading(node, parents)
+                if container.tag == "details":
+                    parents = current
+            elif (tag == "p" or _has_class(node.get("class", ""), "non")) and not node.xpath(
+                    ".//a[@href and not(contains(concat(' ', normalize-space(@class), ' '), ' non '))]"):
+                current = heading(node, parents)
+            elif tag == "a":
+                add(node, current)
+            elif tag not in {"style", "script", "template"}:
+                visit(node, current)
 
-    for link in doc.xpath("//a[contains(@href, '.html') and contains(@href, '/forum/')]"):
-        title = _text(link.text_content())
-        url = resolve_url(link.get("href") or "")
-        if title and url and url not in seen_urls:
-            seen_urls.add(url)
-            chapters.append(EsjzoneChapterRef(title=title, url=url, is_volume=False))
+    for section in doc.xpath("//*[@id='chapterList']"):
+        visit(section)
+    if not chapters:
+        for link in doc.xpath("//a[contains(@href, '.html') and contains(@href, '/forum/')]"
+                              "[not(ancestor::summary)]"):
+            add(link, ())
     return chapters
 
 

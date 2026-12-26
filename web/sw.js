@@ -1,16 +1,25 @@
 const version = "__BUILD_ID__";
 const assets = __ASSET_DIGESTS__;
+// Hosts may decorate HTML responses per request. Cache only our versioned, static shell.
+const shell = __OFFLINE_HTML__;
 const scope = self.registration.scope;
+const indexURL = new URL("index.html", scope).href;
 const prefix = "kindle-epub-fixer:" + scope + ":";
 const cacheName = prefix + version;
 const entries = Object.entries(assets).map(([name, digest]) => [new URL(name, scope).href, digest]);
 const urls = new Set(entries.map(([url]) => url));
 
+function offlinePage() {
+  return new Response(shell, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
+
 async function fillCache() {
   const cache = await caches.open(cacheName);
   for (const [url, expected] of entries) {
     if (await cache.match(url)) continue;
-    const response = await fetch(url, { cache: "no-store", redirect: "error", credentials: "omit" });
+    const response = url === indexURL
+      ? offlinePage()
+      : await fetch(url, { cache: "no-store", redirect: "error", credentials: "same-origin" });
     if (!response.ok) throw new Error("Static asset unavailable");
     const hash = await crypto.subtle.digest("SHA-256", await response.clone().arrayBuffer());
     const actual = Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, "0")).join("");
@@ -55,23 +64,15 @@ self.addEventListener("message", event => {
 });
 
 self.addEventListener("fetch", event => {
-  const url = event.request.url === scope ? new URL("index.html", scope).href : event.request.url;
+  const url = event.request.url === scope ? indexURL : event.request.url;
   if (event.request.method !== "GET" || !urls.has(url)) return;
   event.respondWith((async () => {
     const cache = await caches.open(cacheName);
     const response = await cache.match(url);
     if (response) return response;
-    if (event.request.mode === "navigate") {
-      try {
-        await fillCache();
-        const restored = await cache.match(url);
-        if (restored) return restored;
-      } catch {
-        return new Response("请联网重试。若应用已更新，请清除此站点的数据后重新打开。", {
-          status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" },
-        });
-      }
-    }
+    // Keep the shelf accessible if the cached HTML or engine was evicted.
+    // The embedded page has the same version as this worker and its cached JS.
+    if (url === indexURL && event.request.mode === "navigate") return offlinePage();
     return new Response("Offline asset missing", { status: 503 });
   })());
 });

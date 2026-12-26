@@ -46,8 +46,8 @@ Important signals:
 
 - fixed-layout metadata.
 - 固定版式元数据。
-- viewport-heavy pages.
-- viewport 页面占比。
+- Viewports with a positive numeric width and height. Responsive settings such as `width=device-width` alone do not indicate fixed layout.
+- 同时声明正数宽度和高度的固定画布占比。单独的 `width=device-width` 等响应式设置不会触发固定版式判断。
 - SVG page ratio.
 - SVG 页面占比。
 - image-like page ratio.
@@ -62,6 +62,20 @@ Important signals:
 `preserve_layout` becomes true when the book looks fixed-layout, image-heavy, vertical, or otherwise layout-sensitive.
 
 当书籍看起来像固定版式、图片化、竖排或布局敏感内容时，会进入 `preserve_layout`。
+
+The profile checks the OPF and spine before using page ratios. A text chapter with an SVG illustration counts separately from a full-page image. Style analysis follows active local stylesheet links and imports in the manifest, as well as embedded styles and style attributes. Only matching declarations are eligible for conversion.
+
+引擎先检查 OPF 的版式声明和书脊中的单页覆盖设置，再结合正文页面比例区分插图小说和整页图片。竖排分析检查行内样式、内嵌样式表，以及清单中通过链接和 `@import` 引用的本地样式表。注释、字符串或类名中的“竖排”字样不会触发转换。
+
+Layout protection and direction changes are separate decisions. For clearly Chinese or Korean novels without a fixed or image-heavy layout, Kindle compatibility can still change vertical declarations to `horizontal-tb` and right-to-left progression to left-to-right. Japanese, mixed-language, indeterminate and fixed-layout books keep their original writing and reading directions.
+
+布局保护与阅读方向分别判断。中文或韩文证据充分的非固定版式小说，如果页面并非以图片为主，仍可执行 Kindle 兼容处理，把竖排声明改为 `horizontal-tb`，并将从右向左翻页改为从左向右翻页。日文、混排、语言不确定及固定版式书籍保留原有书写和翻页方向。
+
+### Recognition details / 识别依据
+
+The repair log describes layout, language and, when applicable, writing direction. Each entry includes the evidence, a confidence level and any conflicts. These levels describe the strength of deterministic rules. They do not estimate accuracy on unseen books.
+
+完整修复时，日志中的 `[识别]` 记录给出版式和语言判断，遇到竖排时还说明是否调整书写方向。高、中、低表示规则证据的强弱。出现「请核对」时请对照原书检查，提示本身不会将任务标记为失败或部分完成。
 
 ## Processing Plan / 处理计划
 
@@ -88,8 +102,8 @@ These repairs are designed to be low-risk:
 - WebP 转换和图片引用同步。
 - XHTML structure repair.
 - XHTML 结构修复。
-- language metadata repair.
-- 语言元数据修复。
+- Language analysis compares the declared languages with script counts in reading-order chapters. Quotations and ruby pronunciations are excluded. Mixed or inconclusive evidence preserves the original tags and records the reason in the log.
+- 语言判断按阅读顺序逐章统计字符，并对照 OPF 与章节的原语言标签。统计会跳过带标记的引文和注音。存在多语冲突或证据不足时，保留原标签并在日志中注明原因。
 - cover reference repair.
 - 封面引用修复。
 - NCX hierarchy repair.
@@ -191,6 +205,18 @@ Web-novel chapter fetching uses two queues:
 
 Default values are conservative: 4 normal workers, 2 slow workers, 12 seconds for normal timeout, 60 seconds for slow timeout, and 2 retries.
 
+## Web novel titles / 网页小说命名
+
+Windows、Android 和网页版通过 `src/novel_catalog.py` 共用卷、章节和上级目录。轻之国度使用站点的卷 ID，ESJZone 读取作品目录内的分组和标题，真白萌结合目录数据中的父子关系与可见章节。无法可靠还原分卷时按原顺序平铺。卷 ID 只用于选择，不能当作导出卷号。
+
+`src/novel_naming.py` 从书名首尾分离「【完结】」等状态标记。建议卷名尽量保留系列、卷号或范围、分册和版本。「外传 第３巻（下）【台版】」建议为 `外传 03 下 台版`，「第4～第6卷 合集」建议为 `04–06 合集`。孤立数字会参考同级卷号核对。原始名称、建议、识别依据、置信度和冲突提示供用户核对，手填名称优先。
+
+选择分卷后按原站目录顺序导出。支持章节范围的界面中，合并导出从所选内容的第一章计数，分卷导出则每卷重新计数。只选一卷时可清空卷名。分卷结果的文件名和 EPUB 标题共用卷名，文件名另做字符和长度处理。合并多卷时保留上级目录和卷名，NAV 和 NCX 的层次一致。选中的完整卷名重复时追加 ` (2)` 等后缀，跳过已有名称。
+
+Windows, Android and the web app share the catalog and naming rules for LightNovel.fun, ESJZone and Masiro. A source ID identifies a selection. The label comes from the original heading, its context and any manual edit. The preview explains ambiguous titles and duplicate labels. Chapters without reliable groups retain their original order.
+
+A range applies to the selected chapters as a whole for a merged book and restarts in each volume for separate exports. Single-volume exports use the same name in the EPUB title and filename, subject to filesystem limits. Clear the label to use the book title alone. A merged book keeps parent folders and volume names in both NAV and NCX. Duplicate full labels receive suffixes such as ` (2)` in catalog order.
+
 ## ESJZone Scrambled Fonts / ESJZone 混淆字体
 
 Some ESJZone chapters render readable text only through a page-specific `@font-face` data font.
@@ -232,8 +258,8 @@ Masiro also applies a source-wide request gate: at most two normal chapter worke
 - 内置浏览器读取站点 Cookie 与当前会话信息，后端向服务器验证登录态。
 - The adapter reads the site's `work_type.code` to distinguish online novels from EPUB resource posts. Online novels reuse the chapter scheduler and EPUB writer, with volume selections and merged or separate output. Merged EPUBs include nested volume entries in both NAV and NCX.
 - 适配器根据站点的作品类型区分在线小说与 EPUB 资源帖。在线小说复用章节调度与生成管线，合并版的 NAV、NCX 均包含分卷目录。
-- For online novels, the adapter detects front matter from the first chapter's title or synopsis and accepts per-volume overrides. The EPUB uses the available front-matter cover and synopsis, with site metadata as a fallback.
-- 在线小说通过首章标题或简介识别卷首，支持逐卷手动覆盖。生成 EPUB 时优先使用卷首的封面与简介，缺少时使用站点资料。
+- For online novels, the adapter detects front matter from the first chapter's title or synopsis and accepts per-volume overrides. If only a synopsis suggests front matter, the existing site cover takes priority over an unmarked illustration.
+- 在线小说通过首章标题或简介识别卷首，支持逐卷手动覆盖。只有简介线索时，已有站点封面优先于未标明用途的插图。
 - EPUB resource posts return authorized download links and access status to the UI. External download pages open in the browser.
 - EPUB 资源帖向界面返回当前账户可访问的链接与权限状态，外部下载页面通过浏览器打开。
 - For both types, paid content is quoted before confirmation. The backend rechecks access, balance when provided, and prices before submitting purchases, then confirms that each chapter is unlocked.

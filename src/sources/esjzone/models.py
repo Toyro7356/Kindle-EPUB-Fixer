@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from ...novel_catalog import CatalogChapter as EsjzoneChapterRef
+
 
 @dataclass(frozen=True)
 class EsjzoneSearchResult:
@@ -14,13 +16,6 @@ class EsjzoneSearchResult:
     cover_url: str
     latest_chapter: str
     summary: str
-
-
-@dataclass(frozen=True)
-class EsjzoneChapterRef:
-    title: str
-    url: str
-    is_volume: bool = False
 
 
 @dataclass(frozen=True)
@@ -36,6 +31,8 @@ class EsjzoneBookInfo:
     word_count: str
     latest_chapter: str
     chapters: list[EsjzoneChapterRef]
+    title_basis: str = "ESJZone 书籍详情区"
+    title_conflicts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -5,13 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-
-@dataclass(frozen=True)
-class MasiroChapterRef:
-    title: str
-    url: str
-    cost: int = 0
-    is_volume: bool = False
+from ...novel_catalog import CatalogChapter as MasiroChapterRef
 
 
 @dataclass(frozen=True)
@@ -30,6 +24,8 @@ class MasiroBookInfo:
     latest_chapter: str
     chapters: list[MasiroChapterRef]
     account_balance: Optional[int] = None
+    title_basis: str = "真白萌详情区书名"
+    title_conflicts: tuple[str, ...] = ()
 
     @property
     def translator(self) -> str:

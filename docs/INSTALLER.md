@@ -75,6 +75,6 @@ dist\KindleEpubFixer.Setup.exe /install /quiet /dir "C:\Path\Kindle EPUB Fixer" 
 
 ## Release / 发布
 
-签名标签触发 GitHub Actions 构建 Windows 安装包。`v3.0.0-beta4` 这类带连字符的标签会发布为预发布版。签名 APK 的附加方式见[发布步骤](../CONTRIBUTING.md#发布--release)。
+签名标签触发 GitHub Actions 构建 Windows 安装包。`v3.0.0-beta5` 这类带连字符的标签会发布为预发布版。签名 APK 和网页版便携包的附加方式见[发布步骤](../CONTRIBUTING.md#发布--release)。
 
-GitHub Actions builds the Windows installer for signed release tags. Tags with a hyphen are prereleases. See the [release steps](../CONTRIBUTING.md#发布--release) for attaching the signed Android APK.
+GitHub Actions builds the Windows installer for signed release tags. Tags with a hyphen are prereleases. See the [release steps](../CONTRIBUTING.md#发布--release) for attaching the signed Android APK and portable web app.

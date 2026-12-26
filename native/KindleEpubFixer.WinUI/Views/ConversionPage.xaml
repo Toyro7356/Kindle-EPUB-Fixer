@@ -22,7 +22,17 @@
                             <ComboBoxItem Content="轻之国度" />
                         </ComboBox>
                         <TextBox x:Name="UrlBox" Header="书籍详情页地址" PlaceholderText="https://www.esjzone.cc/detail/..."
-                                 TextChanged="UrlBox_TextChanged" />
+                                 TextChanging="UrlBox_TextChanging" />
+                        <Grid x:Name="TitleRow" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="BookTitleBox" Header="导出书名（可选）"
+                                     PlaceholderText="留空自动去掉完结、连载等标记，也可手动填写" />
+                            <Button x:Name="ReadTitleButton" Grid.Column="1" Content="读取书名" Click="ReadTitle_Click"
+                                    VerticalAlignment="Bottom" ToolTipService.ToolTip="显示建议书名，保留已填写的名称" />
+                        </Grid>
                         <TextBox x:Name="MaxChaptersBox" Header="章节范围（可选）" PlaceholderText="例如 1-10，留空转换全部章节" />
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>

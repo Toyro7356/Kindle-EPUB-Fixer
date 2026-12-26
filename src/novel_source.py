@@ -22,6 +22,8 @@ class NovelChapter:
     source_url: str = ""
     is_volume: bool = False
     head_css: tuple[str, ...] = ()
+    volume_id: str = ""
+    nav_depth: int | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,7 @@ class NovelBook:
     identifier: str = ""
     missing_chapters: tuple[str, ...] = ()
     skipped_chapters: tuple[str, ...] = ()
+    volume_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,8 @@ class NovelReadOptions:
     chapter_retries: int = 2
     volume_ids: tuple[str, ...] = ()
     front_matter_overrides: dict[str, bool] = field(default_factory=dict)
+    title_override: str = ""
+    volume_title_overrides: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

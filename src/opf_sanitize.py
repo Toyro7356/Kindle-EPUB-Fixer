@@ -4,9 +4,9 @@ from urllib.parse import unquote
 
 import lxml.etree as etree
 
+from .book_profile import BookProfile, detect_book_profile
 from .constants import NS_OPF
 from .epub_io import book_path, opf_dir
-from .opf_metadata import get_effective_book_language
 
 
 NS_XMLENC = "http://www.w3.org/2001/04/xmlenc#"
@@ -55,7 +55,7 @@ def sanitize_opf_for_kindle(opf_path: str, book_type: str, preserve_layout: bool
             if name == "Adept.expected.resource":
                 metadata.remove(meta)
                 continue
-            if not preserve_layout and book_type == "novel" and prop.startswith("rendition:"):
+            if not preserve_layout and book_type == "novel" and prop.startswith("rendition:") and prop != "rendition:layout":
                 metadata.remove(meta)
                 continue
 
@@ -100,13 +100,12 @@ def sanitize_opf_for_kindle(opf_path: str, book_type: str, preserve_layout: bool
     tree.write(opf_path, encoding="utf-8", xml_declaration=True)
 
 
-def fix_spine_direction_for_novel(opf_path: str) -> bool:
+def fix_spine_direction_for_novel(opf_path: str, profile: BookProfile | None = None) -> bool:
+    profile = profile or detect_book_profile(opf_path)
+    if not profile.allow_direction_change or not profile.has_rtl_progression:
+        return False
     tree = etree.parse(opf_path)
     root = tree.getroot()
-    language = get_effective_book_language(opf_path, root=root)
-
-    if language.startswith("ja"):
-        return False
 
     spine = root.find(f"{{{NS_OPF}}}spine")
     if spine is not None and spine.get("page-progression-direction") == "rtl":

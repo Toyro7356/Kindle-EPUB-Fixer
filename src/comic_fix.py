@@ -7,7 +7,8 @@ from typing import Optional, Tuple
 import lxml.etree as etree
 from .image_codec import image_size
 
-from .constants import NS_OPF, NS_XHTML
+from .constants import NS_OPF
+from .content_analysis import viewport_info
 from .epub_io import opf_dir
 from .text_io import read_text_file, write_text_file
 
@@ -29,26 +30,11 @@ def _collect_viewport_resolutions(opf_path: str) -> list[Tuple[int, int]]:
         if not fp.exists():
             continue
         try:
-            content = read_text_file(fp)
-        except Exception:
+            _, size = viewport_info(etree.parse(str(fp)).getroot())
+        except (OSError, etree.XMLSyntaxError):
             continue
-        # 匹配 <meta name="viewport" content="width=1066, height=1600" />
-        m = re.search(
-            r'<meta[^>]+name=["\']viewport["\'][^>]+content=["\']width=(\d+),\s*height=(\d+)["\']',
-            content,
-            re.IGNORECASE,
-        )
-        if m:
-            resolutions.append((int(m.group(1)), int(m.group(2))))
-            continue
-        # 反向匹配 content 在前 name 在后
-        m2 = re.search(
-            r'<meta[^>]+content=["\']width=(\d+),\s*height=(\d+)["\'][^>]+name=["\']viewport["\']',
-            content,
-            re.IGNORECASE,
-        )
-        if m2:
-            resolutions.append((int(m2.group(1)), int(m2.group(2))))
+        if size:
+            resolutions.append(size)
     return resolutions
 
 
@@ -236,8 +222,7 @@ def ensure_original_resolution_meta(opf_path: str) -> bool:
 def ensure_comic_viewport(opf_path: str) -> int:
     """
     确保所有漫画页面的 XHTML 都包含 viewport meta 标签。
-    若页面缺失，则尝试从第一张有 viewport 的页面复制尺寸，
-    或从该页面引用的图片推断尺寸。
+    缺失时沿用全书最常见的固定画布尺寸。
     """
     base_dir = Path(opf_dir(opf_path))
     tree = etree.parse(opf_path)
@@ -246,41 +231,12 @@ def ensure_comic_viewport(opf_path: str) -> int:
         namespaces={"opf": NS_OPF},
     )
 
-    # 先找一个参考分辨率
-    ref_viewport = None
-    for item in items:
-        href = item.get("href")
-        if not href:
-            continue
-        fp = base_dir / href.replace("/", os.sep)
-        if not fp.exists():
-            continue
-        try:
-            content = read_text_file(fp)
-        except Exception:
-            continue
-        m = re.search(
-            r'<meta[^>]+name=["\']viewport["\'][^>]+content=["\']width=(\d+),\s*height=(\d+)["\']',
-            content,
-            re.IGNORECASE,
-        )
-        if m:
-            ref_viewport = f"width={m.group(1)}, height={m.group(2)}"
-            break
-        m2 = re.search(
-            r'<meta[^>]+content=["\']width=(\d+),\s*height=(\d+)["\'][^>]+name=["\']viewport["\']',
-            content,
-            re.IGNORECASE,
-        )
-        if m2:
-            ref_viewport = f"width={m2.group(1)}, height={m2.group(2)}"
-            break
-
-    if ref_viewport is None:
+    resolution = _detect_resolution_from_viewport(opf_path)
+    if not resolution:
         return 0
 
     fixed = 0
-    viewport_meta = f'<meta name="viewport" content="{ref_viewport}"/>'
+    viewport_meta = f'<meta name="viewport" content="width={resolution[0]}, height={resolution[1]}"/>'
     for item in items:
         href = item.get("href")
         if not href:
@@ -290,7 +246,7 @@ def ensure_comic_viewport(opf_path: str) -> int:
             continue
         try:
             content = read_text_file(fp)
-        except Exception:
+        except OSError:
             continue
         if "viewport" in content.lower():
             continue

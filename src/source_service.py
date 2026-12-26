@@ -2,7 +2,8 @@
 
 from dataclasses import asdict
 
-from .novel_build import NovelBuildOptions, select_readable_chapters
+from .novel_build import NovelBuildOptions
+from .novel_catalog import NovelCatalog
 from .novel_source import NovelReadOptions
 from .tasks import ConversionRequest
 
@@ -13,18 +14,20 @@ def search(source, keyword, page=1):
     return [asdict(result) for result in source.search(keyword.strip(), page=max(1, page))]
 
 
-def catalog(source, url, *, volumes=False):
-    if volumes:
-        entries, posts = source.inspect_catalog(url)
-        if not entries and posts is None:
+def catalog(source, url, *, volumes=False, title_override=""):
+    if volumes or source.source_id == "lightnovel":
+        entries, posts = source.inspect_catalog(url, with_title=True)
+        if isinstance(entries, list):
+            entries = NovelCatalog("", entries)
+        if not entries.volumes and posts is None:
             raise ValueError("未找到可读取的分卷，请检查详情页地址、站点状态或登录权限")
-        return entries, posts
+        return {**entries.preview(title_override=title_override, front_matter=posts is None),
+                "resource_posts": None if posts is None else [asdict(post) for post in posts]}
     info = source.reader.fetch_book_info(url)
     if not any(not chapter.is_volume for chapter in info.chapters):
         raise ValueError("未找到可读取的章节，请检查详情页地址、站点状态或登录权限")
-    return {"title": info.title, "author": info.author, "description": info.description,
-            "chapters": [{"title": entry.title, "cost": getattr(entry, "cost", 0)}
-                         for entry in info.chapters if not entry.is_volume]}
+    return {**NovelCatalog.from_info(info).preview(title_override=title_override),
+            "author": info.author, "description": info.description, "resource_posts": None}
 
 
 def quote(source, url, options, split=False, resources=()):
@@ -33,7 +36,8 @@ def quote(source, url, options, split=False, resources=()):
     if source.source_id != "masiro" or resources:
         raise ValueError("当前书源不支持解锁")
     info = source.reader.fetch_book_info(url)
-    chapters = select_readable_chapters(info.chapters, options)
+    parts = NovelCatalog.from_info(info).plan(options, split)
+    chapters = [ref for part in parts for ref in part.chapters]
     return asdict(source.reader.purchase_plan(chapters, info.account_balance))
 
 
@@ -51,8 +55,8 @@ def confirm(source, url, options, approval, split=False, resources=()):
 
 
 def export_request(source, url, options: NovelReadOptions, *, output=None, directory=None, split=False):
-    if (split or options.volume_ids or options.front_matter_overrides) and source.source_id != "lightnovel":
-        raise ValueError("当前书源不支持按卷选择")
+    if options.front_matter_overrides and source.source_id != "lightnovel":
+        raise ValueError("仅轻之国度支持卷首设置")
     return ConversionRequest(source, NovelBuildOptions(
         book_url=url, output_dir=directory, output_path=output, split_volumes=split, **asdict(options)
     ))

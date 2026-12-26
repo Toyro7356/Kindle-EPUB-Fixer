@@ -42,10 +42,28 @@ class SelectionTest {
         assertFalse(quote.copy(loggedIn = false).payable)
     }
 
+    @Test fun chapterNumbersFollowSelectedVolumesAndExportMode() {
+        val volumes = listOf(Volume("10", "上", 2, "一", "none", "01 上"),
+            Volume("20", "下", 1, "一", "none", "01 下"))
+        val chapters = listOf(Chapter("一", 0, "10"), Chapter("二", 1, "10"), Chapter("一", 0, "20"))
+        val catalog = Catalog("作品", "", "", chapters, volumes, null)
+        val merged = ConversionState(catalog = catalog, volumes = setOf("10", "20"))
+        assertEquals(listOf(1, 2, 3), merged.positions().map { it.number })
+        assertEquals(listOf(1, 2, 1), merged.copy(split = true).positions().map { it.number })
+        val last = merged.copy(volumes = setOf("20"))
+        assertEquals(ChapterPosition(chapters.last(), 1, "下"), last.positions().single())
+        assertEquals("01 下", last.label(volumes.last()))
+        assertNotNull(merged.copy(volumeTitles = mapOf("20" to "")).namingError)
+        assertNull(last.copy(volumeTitles = mapOf("20" to "")).namingError)
+        assertEquals("【完结】自定", last.copy(titleOverride = "【完结】自定").exportTitle)
+    }
+
     @Test fun sanitizesProviderNamesAndRejectsPartialCopies() {
         val label = safeLabel("../书名\\a\u202E.epub")
         assertFalse('/' in label || '\\' in label || '\u202E' in label)
         assertFalse(safeLabel("书".repeat(71) + "📚").last().isHighSurrogate())
+        val generated = "书".repeat(76) + "📚 01 下 (2)"
+        assertEquals(generated, safeLabel(generated, generated = true))
         val stream = ByteArrayOutputStream()
         val sample = ByteArray(128 * 1024) { it.toByte() }
         transfer(sample.inputStream(), stream, sample.size.toLong())

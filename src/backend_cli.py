@@ -16,6 +16,7 @@ from .tasks import RepairRequest, TaskCancelled, TaskResult, run_task
 from .novel_source import NovelReadOptions
 from .source_registry import create_novel_source
 from .sources.lightnovel import LightNovelSource
+from .novel_catalog import NovelCatalog
 from .sources.transport import NetworkPolicy
 
 
@@ -55,12 +56,16 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--allow-fake-ip", action="store_true",
                         help="Allow sources and external assets to resolve to any IP, including local addresses (Mihomo Fake IP)")
     parser.add_argument("--novel-url", help="Book detail URL to fetch and convert with --novel-source")
-    parser.add_argument("--novel-list-volumes", action="store_true", help="List the volumes in a LightNovel.fun book")
+    parser.add_argument("--novel-title", default="", help="Use this book title instead of the automatic title")
+    parser.add_argument("--novel-preview-title", action="store_true", help="Read the suggested book title without exporting")
+    parser.add_argument("--novel-list-volumes", action="store_true", help="Preview the source book, chapters and volumes")
     parser.add_argument("--lightnovel-check-session", action="store_true", help="Check whether LightNovel.fun accepts the supplied Cookie")
     parser.add_argument("--lightnovel-preview", action="store_true", help="Quote the selected LightNovel.fun chapters")
     parser.add_argument("--lightnovel-resource", action="append", default=[], help="Selected EPUB resource post ID")
     parser.add_argument("--lightnovel-unlock-resources", action="store_true", help="Unlock quoted EPUB resource posts")
-    parser.add_argument("--novel-volume", action="append", default=[], help="LightNovel.fun volume ID to include (repeatable)")
+    parser.add_argument("--novel-volume", action="append", default=[], help="Source volume ID to include (repeatable)")
+    parser.add_argument("--novel-volume-title", action="append", default=[], metavar="ID=LABEL",
+                        help="Override a selected volume label (repeatable)")
     parser.add_argument("--novel-split-volumes", action="store_true", help="Export one EPUB per selected volume")
     parser.add_argument("--lightnovel-front-matter", action="append", default=[], metavar="VOLUME=on|off",
                         help="Override automatic first-chapter front matter detection (repeatable)")
@@ -187,7 +192,7 @@ def _dispatch() -> None:
             _emit("error", message=str(exc))
             sys.exit(1)
 
-    if not args.novel_url and args.masiro_url and not args.masiro_preview:
+    if not args.novel_url and args.masiro_url:
         args.novel_source, args.novel_url = "masiro", args.masiro_url
         args.novel_cookie, args.novel_cookie_file = args.masiro_cookie, args.masiro_cookie_file
         args.novel_user_agent = args.masiro_user_agent
@@ -196,7 +201,8 @@ def _dispatch() -> None:
         args.novel_source, args.novel_url = "esjzone", args.esjzone_url
         args.novel_cookie, args.novel_cookie_file = args.esjzone_cookie, args.esjzone_cookie_file
 
-    if args.novel_url or args.novel_list_volumes or args.novel_volume or args.novel_split_volumes or args.lightnovel_front_matter:
+    if (args.novel_url or args.novel_list_volumes or args.novel_volume or args.novel_split_volumes
+            or args.lightnovel_front_matter or args.novel_title or args.novel_volume_title or args.novel_preview_title):
         try:
             if not args.novel_source:
                 raise ValueError("Missing required argument: --novel-source")
@@ -218,9 +224,25 @@ def _dispatch() -> None:
                 log=log,
                 approved_count=args.novel_approved_chapters if args.novel_auto_purchase else None,
             )
-            if (args.novel_list_volumes or args.novel_volume or args.novel_split_volumes or args.lightnovel_preview
-                or args.lightnovel_resource or args.lightnovel_unlock_resources or args.lightnovel_front_matter) and not isinstance(source, LightNovelSource):
-                raise ValueError("当前书源不支持按卷选择。")
+            if (args.lightnovel_preview or args.lightnovel_resource or args.lightnovel_unlock_resources
+                    or args.lightnovel_front_matter) and not isinstance(source, LightNovelSource):
+                raise ValueError("仅轻之国度支持资源帖和卷首设置。")
+            if args.masiro_preview and source.source_id != "masiro":
+                raise ValueError("请选择真白萌书源。")
+            if args.novel_preview_title:
+                if isinstance(source, LightNovelSource):
+                    preview = NovelCatalog(source.fetch_title(args.novel_url), []).preview(title_override=args.novel_title)
+                else:
+                    info = source.reader.fetch_book_info(args.novel_url)
+                    preview = NovelCatalog.from_info(info, []).preview(title_override=args.novel_title)
+                _emit("novel_title", **preview)
+                return
+            volume_titles = {}
+            for setting in args.novel_volume_title:
+                volume, separator, label = setting.partition("=")
+                if not volume or not separator or volume in volume_titles:
+                    raise ValueError("卷名设置应为 ID=卷名，同一卷只能设置一次。")
+                volume_titles[volume] = label.strip()
             front_matter_overrides = {}
             for setting in args.lightnovel_front_matter:
                 volume, _, mode = setting.partition("=")
@@ -233,9 +255,10 @@ def _dispatch() -> None:
                 chapter_timeout_seconds=args.chapter_timeout, slow_chapter_timeout_seconds=args.slow_chapter_timeout,
                 chapter_retries=args.chapter_retries, volume_ids=tuple(args.novel_volume),
                 front_matter_overrides=front_matter_overrides,
+                title_override=args.novel_title, volume_title_overrides=volume_titles,
             )
             resources = tuple(args.lightnovel_resource)
-            if args.lightnovel_preview:
+            if args.lightnovel_preview or args.masiro_preview:
                 _emit("purchase_plan", **source_service.quote(source, args.novel_url, selection,
                                                                args.novel_split_volumes, resources))
                 return
@@ -246,38 +269,16 @@ def _dispatch() -> None:
             if args.novel_list_volumes or args.lightnovel_unlock_resources:
                 if args.lightnovel_unlock_resources:
                     volumes, resource_posts = source.unlock_resources(args.novel_url, tuple(args.lightnovel_resource))
+                    preview = NovelCatalog("", volumes).preview()
+                    preview["resource_posts"] = [asdict(post) for post in resource_posts or ()]
                 else:
-                    volumes, resource_posts = source_service.catalog(source, args.novel_url, volumes=True)
-                _emit("volumes", volumes=[{
-                    "id": volume.id, "title": volume.title, "chapter_count": volume.chapter_count,
-                    "first_chapter_title": volume.first_chapter_title,
-                    "front_matter_detection": volume.front_matter_detection,
-                } for volume in volumes],
-                      resource_posts=None if resource_posts is None else [asdict(post) for post in resource_posts])
+                    preview = source_service.catalog(source, args.novel_url, title_override=args.novel_title)
+                _emit("volumes", **preview)
                 return
 
             _emit("progress", status="Reading novel source", progress=5)
             _run_request(source_service.export_request(source, args.novel_url, selection, output=args.output,
                                                        directory=args.output_dir, split=args.novel_split_volumes))
-            return
-        except Exception as exc:
-            _emit("error", message=str(exc))
-            sys.exit(1)
-
-    if args.masiro_url and args.masiro_preview:
-        try:
-            range_start, range_end = _parse_chapter_range(args.chapter_range)
-            chapter_start = args.chapter_start or range_start
-            chapter_end = args.chapter_end or range_end
-            _emit("progress", status="抓取书籍信息", progress=5)
-
-            def log(message: str) -> None:
-                _emit("log", message=message)
-
-            source = create_novel_source("masiro", cookie=args.masiro_cookie or _read_optional_text(args.masiro_cookie_file),
-                                         user_agent=args.masiro_user_agent or "", log=log, network=network)
-            options = NovelReadOptions(max_chapters=args.max_chapters, chapter_start=chapter_start, chapter_end=chapter_end)
-            _emit("purchase_plan", **source_service.quote(source, args.masiro_url, options))
             return
         except Exception as exc:
             _emit("error", message=str(exc))

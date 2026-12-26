@@ -11,11 +11,17 @@ def detect_book_type(opf_path: str, content_analysis: ContentAnalysis | None = N
     metadata = root.find(f"{{{NS_OPF}}}metadata")
     if metadata is not None:
         for meta in metadata.findall(f"{{{NS_OPF}}}meta"):
-            if meta.get("property") == "rendition:layout":
-                if (meta.text or "").strip().lower() == "pre-paginated":
+            if (meta.get("property") or "").strip().lower() == "rendition:layout":
+                layout = (meta.text or "").strip().lower()
+                if layout == "pre-paginated":
                     return "comic"
+                if layout == "reflowable":
+                    return "novel"
 
     content = content_analysis or analyze_content(opf_path)
+
+    if content.fixed_viewport_page_ratio >= 0.8 and content.image_like_page_ratio >= 0.8:
+        return "comic"
 
     # When the whole book clearly contains a lot of flowing text, prefer novel
     # so illustrated novels do not get misclassified as comics.

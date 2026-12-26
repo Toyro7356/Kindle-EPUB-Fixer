@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, for example v3.0.0 or v3.0.0-beta3"
+        description: "Release tag, for example v3.0.0 or v3.0.0-beta5"
         required: true
 
 permissions:
@@ -77,8 +77,9 @@ jobs:
             throw "Missing Chinese or English release notes for $version"
           }
           $start = $startMatch.LineNumber - 1
+          $nextHeading = if ($env:IS_PRERELEASE -eq "true") { '^## \[' } else { '^## \[\d+\.\d+\.\d+\]' }
           $nextMatch = $lines |
-            Select-String -Pattern "^## \[\d+\.\d+\.\d+\]" |
+            Select-String -Pattern $nextHeading |
             Where-Object { $_.LineNumber -gt $startMatch.LineNumber } |
             Select-Object -First 1
           $end = if ($null -eq $nextMatch) { $lines.Count - 1 } else { $nextMatch.LineNumber - 2 }
@@ -109,26 +110,35 @@ jobs:
             "dist\KindleEpubFixer-$version-Setup.exe",
             "dist\KindleEpubFixer-$version-Setup.exe.sha256"
           )
-          # A signed release tag may pin a locally signed APK staged outside the source history.
-          $trailer = git cat-file tag "refs/tags/$env:RELEASE_TAG" | Select-String '^Android-APK-SHA256:'
+          # Only accept known public assets pinned by the annotated release tag.
+          $tagLines = git cat-file tag "refs/tags/$env:RELEASE_TAG"
           if ($LASTEXITCODE) { throw "Expected an annotated release tag" }
-          if ($trailer) {
-            $digest = ($trailer.Line -replace '^Android-APK-SHA256:', '').Trim()
-            if ($digest -cnotmatch '^[0-9a-f]{64}$') { throw "Invalid APK digest" }
-            $name = "KindleEpubFixer-$version-Android.apk"
-            $apk = "dist\$name"
-            $ref = "refs/tags/apk/$digest"
-            if (git tag --list "apk/$digest") {
-              git cat-file blob $ref > $apk
+          $optional = @(
+            @{ Trailer = "Android-APK-SHA256"; Prefix = "apk"; Suffix = "Android.apk" }
+            @{ Trailer = "PWA-ZIP-SHA256"; Prefix = "pwa"; Suffix = "PWA.zip" }
+          )
+          foreach ($item in $optional) {
+            $key = $item.Trailer
+            $trailer = @($tagLines | Select-String -Pattern "^$key\s*:")
+            if (!$trailer.Count) { continue }
+            if ($trailer.Count -ne 1 -or $trailer[0].Line -cnotmatch "^$($key): ([0-9a-f]{64})$") {
+              throw "Invalid or duplicate $key"
+            }
+            $digest = $Matches[1]
+            $name = "KindleEpubFixer-$version-$($item.Suffix)"
+            $path = "dist\$name"
+            $staging = "$($item.Prefix)/$digest"
+            if (git tag --list $staging) {
+              git cat-file blob "refs/tags/$staging" > $path
             } else {
               # On a rerun the staging tag may have been removed already.
               gh release download $env:RELEASE_TAG --pattern $name --dir dist
             }
-            if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash -ne $digest) {
-              throw "Signed APK is missing or does not match the release tag"
+            if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $digest) {
+              throw "$name is missing or does not match the release tag"
             }
-            "$digest  $name" | Set-Content -LiteralPath "$apk.sha256" -Encoding ascii
-            $assets += @($apk, "$apk.sha256")
+            "$digest  $name" | Set-Content -LiteralPath "$path.sha256" -Encoding ascii
+            $assets += @($path, "$path.sha256")
           }
           $releaseFlag = if ($env:IS_PRERELEASE -eq "true") { "--prerelease" } else { "--latest" }
           if (gh release view $env:RELEASE_TAG *> $null) {

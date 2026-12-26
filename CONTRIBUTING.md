@@ -29,7 +29,7 @@ Recommended tag names:
 推荐 tag 命名：
 
 ```text
-v3.0.0-beta4
+v3.0.0-beta5
 v3.0.0
 ```
 
@@ -68,6 +68,10 @@ python -m src.backend_cli --novel-source esjzone --novel-search "keyword" --nove
 python -m src.backend_cli --novel-source lightnovel --novel-url "https://www.lightnovel.fun/cn/book/1338" --novel-list-volumes
 ```
 
+三个书源均可用 `--novel-list-volumes` 预览目录。用返回的卷 ID 重复指定 `--novel-volume ID`，通过 `--novel-title "书名"` 和 `--novel-volume-title "ID=卷名"` 修改建议。默认按原目录顺序合并，添加 `--novel-split-volumes` 可按卷生成 EPUB。无分卷时省略卷参数。
+
+Preview any source with `--novel-list-volumes`. Repeat `--novel-volume ID` to select volumes from the result. Use `--novel-title` and `--novel-volume-title "ID=Label"` to edit the suggestions. Add `--novel-split-volumes` for separate files. For a flat chapter list, omit the volume options.
+
 使用 Mihomo 的 Fake IP 模式时，可在 Windows 的「设置 → 网络」中开启「兼容 Fake IP」，或为单次书源命令添加 `--allow-fake-ip`。此选项默认关闭。开启后，书源、外部图片及图片重定向不受 IP 网段限制，任何图床域名都可解析到本机或内网。请仅转制可信内容。HTTPS 证书校验和书源 Cookie 隔离仍然生效。
 
 For Mihomo Fake IP mode, enable “兼容 Fake IP” under “设置 → 网络” on Windows or add `--allow-fake-ip` to a single backend command. This option is off by default. It allows sources, external images from any host, and image redirects to resolve to any IP, including loopback and private networks. Use it only with trusted content. HTTPS certificate checks and source cookie restrictions still apply.
@@ -84,7 +88,7 @@ For Mihomo Fake IP mode, enable “兼容 Fake IP” under “设置 → 网络�
 After installing the declared dependencies, run `python -W error tools/check_offline.py` from the repository root.
 The offline job tests branches and pull requests without signing or uploading artifacts.
 
-共享接口和分平台测试见[任务接口](docs/ENGINE_TASKS.md)、[浏览器离线验收](docs/PWA.md)、[本地任务服务](docs/TASK_SERVICE.md)及[性能决策](docs/ENGINE_PERFORMANCE.md)。
+涉及书源、命名或识别时，按[三端核对表](docs/CATALOG_CHECKS.md)核对实际 EPUB。共享接口和分平台测试见[任务接口](docs/ENGINE_TASKS.md)、[浏览器离线验收](docs/PWA.md)、[本地任务服务](docs/TASK_SERVICE.md)及[性能决策](docs/ENGINE_PERFORMANCE.md)。
 
 Choose checks that match the risk of the change:
 
@@ -116,34 +120,38 @@ Use short, concrete commit messages:
 fix: preserve embedded title fonts
 feat: add ESJZone EPUB importer
 docs: refresh bilingual release notes
-release: v3.0.0-beta4
+release: v3.0.0-beta5
 ```
 
 ## 发布 / Release
 
-测试版从 `beta` 发布，正式版先合并到 `main`。更新各端版本号和 [中文首页](README.md)、[英文首页](README.en.md) 的下载链接。在 [中文日志](CHANGELOG.md) 和 [英文日志](CHANGELOG.en.md) 使用相同的 `## [版本号] - YYYY-MM-DD` 标题。发行页汇总自上一正式版以来的中文条目，链接到该标签的英文日志。
+测试版从 `beta` 发布，正式版先合并到 `main`。更新各端版本号和 [中文首页](README.md)、[英文首页](README.en.md) 的下载链接。在 [中文日志](CHANGELOG.md) 和 [英文日志](CHANGELOG.en.md) 使用相同的 `## [版本号] - YYYY-MM-DD` 标题。预发布页仅列本次变更，正式版汇总自上一正式版以来的中文条目。两者都链接到该标签的英文日志。
 
-Tag prereleases on `beta` and stable releases on `main` after merging. Update all app versions, download links in both READMEs, and matching headings in both changelogs. The release page includes the Chinese entries since the previous stable release and links to the English changelog at that tag.
+Tag prereleases on `beta` and stable releases on `main` after merging. Update all app versions, download links in both READMEs, and matching headings in both changelogs. Prerelease notes cover that version. Stable releases include the entries since the previous stable release. Both link to the English changelog at that tag.
 
-按 [Android 签名说明](android/README.md#发布签名) 在本机签名并核验证书。下例以临时标签传递已签名的 APK，发布标签的签名覆盖其 SHA-256。工作流验证摘要后将 APK、Windows 安装包和校验文件附在同一发行页。仅发布 Windows 时可省略 APK 和摘要，照常签署提交和标签。
+按 [Android 签名说明](android/README.md#发布签名) 在本机签名并核验证书。按照[网页验收步骤](docs/PWA.md#可重复验收)检查同一份便携包。只传递公开 APK 和网页版 ZIP，签名密钥和备份始终留在仓库外。标签中记录 SHA-256，工作流核对后附加文件和校验值。某平台不发行时，同时省略其摘要、临时标签和相关命令。
 
-Sign and verify the APK locally first. The temporary tag points to the public APK outside the branch history. Actions checks the digest recorded in the signed release tag before attaching it. Omit the APK and digest for Windows-only releases.
+Sign and verify the APK locally. Test the exact portable ZIP you plan to ship. Temporary tags point to the public files outside branch history. Actions checks the digests in the signed release tag before attaching the files. Omit the corresponding commands, digest and temporary tag for any platform you skip.
 
 ```powershell
-$version = "3.0.0-beta4"
+$version = "3.0.0-beta5"
 $apk = "dist/android/KindleEpubFixer-$version-Android.apk"
-$digest = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
-$blob = git hash-object -w --no-filters -- $apk
-$ref = "refs/tags/apk/$digest"
+$pwa = "dist/KindleEpubFixer-$version-PWA.zip"
+$apkHash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+$pwaHash = (Get-FileHash -LiteralPath $pwa -Algorithm SHA256).Hash.ToLowerInvariant()
+$apkBlob = git hash-object -w --no-filters -- $apk
+$pwaBlob = git hash-object -w --no-filters -- $pwa
+$apkRef = "refs/tags/apk/$apkHash"
+$pwaRef = "refs/tags/pwa/$pwaHash"
 git commit -S -m "release: v$version"
-git tag -s "v$version" -m "release: v$version" -m "Android-APK-SHA256: $digest"
-git push --atomic origin beta "refs/tags/v$version" "${blob}:$ref"
+git tag -s "v$version" -m "release: v$version" -m "Android-APK-SHA256: $apkHash" -m "PWA-ZIP-SHA256: $pwaHash"
+git push --atomic origin beta "refs/tags/v$version" "${apkBlob}:$apkRef" "${pwaBlob}:$pwaRef"
 ```
 
-核对发行页、下载及校验文件后，仅移除本次传输的临时标签。重跑工作流时可从发行页取回原 APK。
+核对发行页、下载及校验文件后，仅移除本次传输的临时标签。工作流重跑时可从发行页取回已发布文件。
 
-After verifying the published downloads and checksums, remove only the temporary tag for this upload. Reruns can reuse the published APK.
+After verifying the published downloads and checksums, remove only this upload’s temporary tags. Reruns can reuse the published assets.
 
 ```powershell
-git push "--force-with-lease=${ref}:$blob" origin ":$ref"
+git push --atomic "--force-with-lease=${apkRef}:$apkBlob" "--force-with-lease=${pwaRef}:$pwaBlob" origin ":$apkRef" ":$pwaRef"
 ```

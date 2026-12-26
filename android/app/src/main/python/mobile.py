@@ -11,6 +11,7 @@ from fontTools.ttLib import TTCollection, TTFont
 from src import source_service
 from src.task_context import TaskConfig
 from src.tasks import RepairRequest, run_task
+from src.novel_catalog import NovelCatalog
 from src.novel_source import NovelReadOptions
 from src.source_registry import create_novel_source
 from src.sources.esjzone.client import HOSTS as ESJ_HOSTS
@@ -56,14 +57,13 @@ def _font_name(path):
         font.close()
 
 
-def _catalog(volumes, posts):
-    return {
-        "volumes": [{
-            "id": volume.id, "title": volume.title, "count": volume.chapter_count,
-            "first": volume.first_chapter_title, "detection": volume.front_matter_detection,
-        } for volume in volumes],
-        "resources": None if posts is None else [asdict(post) for post in posts],
-    }
+def _catalog(preview):
+    # Preserve the field names used by Android versions predating the shared catalog.
+    for row in preview["volumes"]:
+        row.update(count=row["chapter_count"], first=row["first_chapter_title"],
+                   detection=row["front_matter_detection"])
+    preview["resources"] = preview.pop("resource_posts", None)
+    return preview
 
 
 def _options(request):
@@ -76,7 +76,14 @@ def _options(request):
     overrides = request.get("overrides", {})
     if not set(overrides).issubset(volumes) or any(type(value) is not bool for value in overrides.values()):
         raise ValueError("卷首设置与选卷不一致")
+    labels = request.get("volume_titles", {})
+    title = request.get("title", "")
+    if not isinstance(title, str) or not isinstance(labels, dict) or any(
+        not isinstance(label, str) or key not in volumes for key, label in labels.items()
+    ):
+        raise ValueError("书名或卷名设置与选卷不一致")
     return NovelReadOptions(
+        title_override=title, volume_title_overrides=labels,
         chapter_start=start, chapter_end=end, volume_ids=volumes,
         front_matter_overrides=overrides,
         chapter_workers=2 if request["source"] == "masiro" else 3,
@@ -131,8 +138,8 @@ def _run(request, cookie, agent, log):
     options = _options(request)
     split = bool(request.get("split"))
     resources = tuple(request.get("resources", ()))
-    if key != "lightnovel" and (resources or split or options.volume_ids):
-        raise ValueError("只有轻之国度支持选卷和资源帖")
+    if key != "lightnovel" and (resources or options.front_matter_overrides):
+        raise ValueError("只有轻之国度支持卷首设置和资源帖")
     approved = request.get("approval")
     if approved is not None:
         if operation not in ("convert", "unlock") or key == "esjzone" or not cookie:
@@ -155,16 +162,16 @@ def _run(request, cookie, agent, log):
     if operation == "search":
         return {"results": source_service.search(source, request["keyword"], request.get("page", 1))}
     if operation == "catalog":
-        if key == "lightnovel":
-            return _catalog(*source_service.catalog(source, url, volumes=True))
-        return source_service.catalog(source, url)
+        return _catalog(source_service.catalog(source, url, volumes=key == "lightnovel"))
     if operation == "quote":
         return source_service.quote(source, url, options, split, resources)
     if approved is not None:
         source_service.confirm(source, url, options, approved, split, resources)
         log.check()
     if operation == "unlock":
-        return _catalog(*source.unlock_resources(url, resources))
+        entries, posts = source.unlock_resources(url, resources)
+        return _catalog({**NovelCatalog("", entries).preview(),
+                         "resource_posts": [asdict(post) for post in posts or ()]})
     if operation != "convert":
         raise ValueError("无效的操作")
     directory = Path(request["output"]).resolve()

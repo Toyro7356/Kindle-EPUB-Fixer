@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Optional
 from urllib.parse import quote
 
 import lxml.etree as etree
 
-from ...novel_build import NovelBuildOptions, build_novel_epub, missing_chapter_titles, read_novel_chapters, select_readable_chapters
+from ...novel_build import NovelBuildOptions, build_novel_epub, missing_chapter_titles, read_novel_chapters
+from ...novel_catalog import NovelCatalog
 from ...novel_source import NovelAsset, NovelBook, NovelReadOptions, NovelSearchResult
 from ...utils import LogCallback, _default_log
 from ..transport import image_type
@@ -37,48 +39,53 @@ class EsjzoneReader:
         book_url: str,
         options: NovelReadOptions,
     ) -> NovelBook:
+        return next(self.iter_books(book_url, options, split=False))
+
+    def iter_books(self, book_url: str, options: NovelReadOptions, *, split: bool) -> Iterator[NovelBook]:
         info = self.fetch_book_info(book_url)
         if not info.chapters:
             raise RuntimeError("No chapters found on ESJZone detail page")
 
-        assets: list[NovelAsset] = []
+        parts = NovelCatalog.from_info(info).plan(options, split)
+
         cover = self._download_cover(info)
-        selected = select_readable_chapters(info.chapters, options)
+        for part in parts:
+            selected = part.chapters
+            assets: list[NovelAsset] = []
+            prepared_chapters = read_novel_chapters(
+                selected,
+                assets,
+                self.fetch_chapter_html,
+                self._prepare_chapter_content,
+                self.log,
+                options,
+            )
+            novel_chapters = []
+            for chapter in prepared_chapters:
+                if chapter.content_html:
+                    novel_chapters.append(chapter)
+                else:
+                    self.log(f"[Warning] Chapter skipped after cleanup: {chapter.title}: empty content")
+            if not novel_chapters:
+                raise RuntimeError("No chapters were fetched successfully")
 
-        prepared_chapters = read_novel_chapters(
-            selected,
-            assets,
-            self.fetch_chapter_html,
-            self._prepare_chapter_content,
-            self.log,
-            options,
-        )
-        novel_chapters = []
-        for chapter in prepared_chapters:
-            if chapter.content_html:
-                novel_chapters.append(chapter)
-            else:
-                self.log(f"[Warning] Chapter skipped after cleanup: {chapter.title}: empty content")
-        if not novel_chapters:
-            raise RuntimeError("No chapters were fetched successfully")
-
-        return NovelBook(
-            title=info.title,
-            author=info.author,
-            source_url=info.url,
-            language="zh-CN",
-            intro_html=info.intro_html,
-            description=info.description,
-            subjects=info.tags,
-            publisher="ESJZone",
-            kind=info.kind,
-            word_count=info.word_count,
-            latest_chapter=info.latest_chapter,
-            cover=cover,
-            assets=assets,
-            chapters=novel_chapters,
-            missing_chapters=missing_chapter_titles(selected, novel_chapters),
-        )
+            yield part.apply(NovelBook(
+                title=part.title,
+                author=info.author,
+                source_url=info.url,
+                language="zh-CN",
+                intro_html=info.intro_html,
+                description=info.description,
+                subjects=info.tags,
+                publisher="ESJZone",
+                kind=info.kind,
+                word_count=info.word_count,
+                latest_chapter=info.latest_chapter,
+                cover=cover,
+                assets=assets,
+                chapters=novel_chapters,
+                missing_chapters=missing_chapter_titles(selected, novel_chapters),
+            ))
 
     def fetch_book_info(self, book_url: str) -> EsjzoneBookInfo:
         doc = self.client.get_document(book_url)
@@ -142,6 +149,9 @@ class EsjzoneSource:
 
     def read(self, book_url: str, options: NovelReadOptions) -> NovelBook:
         return self.reader.read(book_url, options)
+
+    def iter_books(self, book_url: str, options: NovelReadOptions, *, split: bool) -> Iterator[NovelBook]:
+        return self.reader.iter_books(book_url, options, split=split)
 
 
 def build_esjzone_epub(options: EsjzoneBuildOptions, log: LogCallback = _default_log) -> str:

@@ -1,13 +1,14 @@
 {
   "id": "./",
   "name": "Kindle EPUB Fixer",
-  "short_name": "EPUB 修复",
+  "short_name": "EPUB Fixer",
+  "description": "在浏览器中修复 EPUB，将网页小说、本地文本和图片转制为电子书。",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f2f5f1",
-  "theme_color": "#13665b",
+  "background_color": "#f5f7fc",
+  "theme_color": "#f5f7fc",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },

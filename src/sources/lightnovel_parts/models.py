@@ -4,16 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-
-@dataclass(frozen=True)
-class LightNovelVolume:
-    id: str
-    title: str
-    chapter_count: int
-    cover_url: str
-    description: str = ""
-    first_chapter_title: str = ""
-    front_matter_detection: str = "unknown"
+from ...novel_catalog import CatalogChapter, NovelVolume as LightNovelVolume, catalog_volume_names, volume_labels
 
 
 @dataclass(frozen=True)
@@ -35,11 +26,8 @@ class LightNovelPurchasePlan:
     logged_in: bool
 
 
-@dataclass(frozen=True)
-class _ChapterRef:
-    id: str
-    volume_id: str
-    title: str
-    url: str
-    is_volume: bool = False
-    is_first_in_volume: bool = False
+class _ChapterRef(CatalogChapter):
+    def __init__(self, id: str, volume_id: str, title: str, url: str, is_volume: bool = False,
+                 is_first_in_volume: bool = False):
+        super().__init__(title, url, id=id, volume_id=volume_id, parent_id=volume_id,
+                         is_volume=is_volume, is_first_in_volume=is_first_in_volume)

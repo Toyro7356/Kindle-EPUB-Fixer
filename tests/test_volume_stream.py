@@ -35,7 +35,7 @@ class VolumeStreamTests(unittest.TestCase):
     def assert_only_first_volume(self):
         first, = list(self.root.iterdir())
         with ZipFile(first) as archive:
-            self.assertIn("卷1", archive.read("OEBPS/content.opf").decode())
+            self.assertIn("<dc:title>离线书 01</dc:title>", archive.read("OEBPS/content.opf").decode())
             self.assertIsNone(archive.testzip())
         self.source._purchase.assert_called_once()
         self.assertEqual(len(self.source._purchase.call_args.args[1]), 3)

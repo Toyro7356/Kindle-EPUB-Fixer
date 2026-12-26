@@ -51,9 +51,14 @@ enum class Source(
 }
 
 data class SearchHit(val title: String, val author: String, val url: String, val latest: String)
-data class Chapter(val title: String, val cost: Int)
-data class Volume(val id: String, val title: String, val count: Int, val first: String, val detection: String) {
+data class Chapter(val title: String, val cost: Int, val volumeId: String = "")
+data class ChapterPosition(val chapter: Chapter, val number: Int, val volume: String)
+data class Volume(
+    val id: String, val title: String, val count: Int, val first: String, val detection: String,
+    val label: String = "", val evidence: String = "", val frontEvidence: String = "", val parents: String = "",
+) {
     val detected: Boolean get() = detection == "title" || detection == "summary"
+    val fullTitle get() = listOf(parents, title).filter(String::isNotBlank).joinToString(" › ")
 }
 
 data class ResourcePost(
@@ -73,6 +78,10 @@ data class Catalog(
     val chapters: List<Chapter>,
     val volumes: List<Volume>,
     val resources: List<ResourcePost>?,
+    val originalTitle: String = title,
+    val evidence: String = "",
+    val conflicts: List<String> = emptyList(),
+    val count: Int = chapters.size,
 )
 
 data class Quote(val count: Int, val cost: Int, val balance: Int?, val loggedIn: Boolean, val resources: Boolean) {
@@ -90,6 +99,8 @@ data class ConversionState(
     val catalog: Catalog? = null,
     val volumes: Set<String> = emptySet(),
     val overrides: Map<String, Boolean> = emptyMap(),
+    val titleOverride: String? = null,
+    val volumeTitles: Map<String, String> = emptyMap(),
     val resources: Set<String> = emptySet(),
     val split: Boolean = false,
     val sessions: Set<Source> = emptySet(),
@@ -97,6 +108,37 @@ data class ConversionState(
     val outputs: List<Book> = emptyList(),
     val partialDetails: String = "",
 ) {
+    fun label(volume: Volume) = volumeTitles[volume.id] ?: volume.label
+
+    fun fullLabel(volume: Volume): String {
+        val name = label(volume).trim()
+        return if (volume.parents.isBlank() || name.isBlank()) name else volume.parents.replace(" › ", " ") + " " + name
+    }
+
+    val exportTitle get() = titleOverride ?: catalog?.title.orEmpty()
+
+    val selectedVolumes get() = catalog?.volumes.orEmpty().filter { it.id in volumes }
+
+    val namingError get() = when {
+        catalog != null && exportTitle.isBlank() -> "请填写导出书名"
+        volumes.size > 1 && selectedVolumes.any { label(it).isBlank() } -> "同时选择多卷时，请填写每卷的卷名"
+        else -> null
+    }
+
+    fun positions(): List<ChapterPosition> {
+        val current = catalog ?: return emptyList()
+        val selected = selectedVolumes.associateBy { it.id }
+        val numbers = mutableMapOf<String, Int>()
+        return current.chapters.mapNotNull { chapter ->
+            val volume = selected[chapter.volumeId]
+            if (current.volumes.isNotEmpty() && volume == null) return@mapNotNull null
+            val group = if (split) chapter.volumeId else ""
+            val number = (numbers[group] ?: 0) + 1
+            numbers[group] = number
+            ChapterPosition(chapter, number, volume?.fullTitle.orEmpty())
+        }
+    }
+
     val rangeError get() = when {
         start.isNotEmpty() && start.toIntOrNull()?.let { it > 0 } != true -> "起始章节应为正整数"
         end.isNotEmpty() && end.toIntOrNull()?.let { it > 0 } != true -> "结束章节应为正整数"
@@ -118,10 +160,13 @@ data class ConversionState(
                 if (operation != "catalog") {
                     if (!resourcesMode) {
                         require(rangeError == null) { rangeError.orEmpty() }
+                        require(namingError == null) { namingError.orEmpty() }
                         if (catalog?.volumes?.isNotEmpty() == true) require(volumes.isNotEmpty()) { "请至少选择一卷" }
                         put("start", start.toIntOrNull())
                         put("end", end.toIntOrNull())
                         put("volumes", JSONArray(volumes.toList()))
+                        put("title", exportTitle.trim())
+                        put("volume_titles", JSONObject(volumeTitles.filterKeys { it in volumes }))
                         put("overrides", JSONObject(overrides.filterKeys { it in volumes }))
                         put("split", split)
                     } else {
@@ -144,9 +189,13 @@ private inline fun <T> JSONArray?.entries(read: (JSONObject) -> T): List<T> {
 
 internal fun readCatalog(data: JSONObject) = Catalog(
     data.optString("title"), data.optString("author"), data.optString("description"),
-    data.optJSONArray("chapters").entries { Chapter(it.getString("title"), it.optInt("cost")) },
+    data.optJSONArray("chapters").entries { Chapter(it.getString("title"), it.optInt("cost"), it.optString("volume_id")) },
     data.optJSONArray("volumes").entries {
-        Volume(it.getString("id"), it.getString("title"), it.optInt("count"), it.optString("first"), it.optString("detection"))
+        Volume(it.getString("id"), it.getString("title"), it.optInt("chapter_count"), it.optString("first_chapter_title"),
+            it.optString("front_matter_detection"), it.optString("export_label"),
+            it.optJSONObject("recognition")?.optString("summary").orEmpty(),
+            it.optJSONObject("front_matter_recognition")?.optString("summary").orEmpty(),
+            it.optJSONArray("ancestors").entries { parent -> parent.getString("title") }.joinToString(" › "))
     },
     data.optJSONArray("resources")?.entries { post ->
         val links = post.getJSONArray("links")
@@ -157,6 +206,10 @@ internal fun readCatalog(data: JSONObject) = Catalog(
                 pair.getString(0) to pair.getString(1)
             })
     },
+    data.optString("original_title", data.optString("title")),
+    data.optJSONObject("recognition")?.optString("summary").orEmpty(),
+    data.optJSONArray("conflicts")?.let { list -> List(list.length()) { list.getString(it) } }.orEmpty(),
+    data.optInt("chapter_count"),
 )
 
 class Conversion(private val library: Library) {
@@ -175,7 +228,8 @@ class Conversion(private val library: Library) {
 
     fun address(text: String) {
         edit { it.copy(input = text.take(2048), catalog = null, hits = null, page = 1,
-            volumes = emptySet(), overrides = emptyMap(), resources = emptySet(), split = false) }
+            volumes = emptySet(), overrides = emptyMap(), resources = emptySet(), split = false,
+            titleOverride = null, volumeTitles = emptyMap()) }
     }
 
     fun session(source: Source, agent: String) {
@@ -256,8 +310,10 @@ class Conversion(private val library: Library) {
                 }
                 "catalog", "unlock" -> {
                     val catalog = readCatalog(data)
-                    mutable.update { it.copy(catalog = catalog, resources = emptySet(),
-                        volumes = catalog.volumes.map { volume -> volume.id }.toSet(), overrides = emptyMap()) }
+                    val ids = catalog.volumes.map { it.id }.toSet()
+                    mutable.update { it.copy(catalog = catalog, resources = emptySet(), quote = null,
+                        volumes = ids, overrides = emptyMap(), split = it.split && ids.size > 1,
+                        volumeTitles = it.volumeTitles.filterKeys { id -> id in ids }) }
                 }
                 "quote" -> mutable.update { it.copy(quote = Quote(data.getInt("chapter_count"), data.getInt("total_cost"),
                     if (data.isNull("account_balance")) null else data.getInt("account_balance"),

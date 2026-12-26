@@ -67,6 +67,7 @@ class EngineDeviceTest {
             val engine = BookEngine(context)
             val request = JSONObject().put("operation", "repair").put("input", source.path).put("fonts", storage.fonts.path)
             val result = engine.execute(request, folder, callbacks)
+            assertTrue(messages.any { it.contains("[识别]") && it.contains("置信度") })
             assertArrayEquals(original, source.readBytes())
             val repaired = folder.resolve(result.getJSONArray("outputs").getString(0))
             ZipFile(repaired).use { archive ->
@@ -102,6 +103,41 @@ class EngineDeviceTest {
         assertEquals(title, doc.callAttr("xpath", "string(//h2)").toString())
         val paragraph = parser.callAttr("fragment", "<p>$title</p><p>第二段</p>")
         assertEquals(title + "第二段", paragraph.callAttr("text_content").toString())
+    }
+
+    @Test fun embeddedCatalogRoundTripKeepsParentsEvidenceAndManualNames() {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(context))
+        val py = Python.getInstance()
+        val json = py.getModule("json")
+        val mobile = py.getModule("mobile")
+        val doc = py.getModule("src.novel_html").callAttr("document", """
+            <div class="n-h"><div class="novel-title">山谷 📚 | 完结</div></div>
+            <script id="f-chapters-json">
+            [{"id":1,"title":"本篇"},{"id":2,"title":"外传"},
+             {"id":3,"title":"第1卷","parent_id":1},{"id":4,"title":"第一卷","parent_id":2}]
+            </script>
+            <script id="chapters-json">
+            [{"id":5,"title":"序章","parent_id":3},{"id":6,"title":"番外","parent_id":4}]
+            </script>
+        """.trimIndent())
+        val url = Source.MASIRO.bookUrl("1")
+        val info = py.getModule("src.sources.masiro.parser").callAttr("parse_book_info", doc, url,
+            py.getModule("builtins")["str"])
+        val directory = py.getModule("src.novel_catalog")["NovelCatalog"]!!.callAttr("from_info", info)
+        val preview = mobile.callAttr("_catalog", directory.callAttr("preview"))
+        val catalog = readCatalog(JSONObject(json.callAttr("dumps", preview).toString()))
+        assertEquals("山谷 📚", catalog.title)
+        assertTrue(catalog.evidence.contains("完结"))
+        assertTrue(catalog.volumes.all { it.evidence.contains("置信度高") })
+        val selection = ConversionState(source = Source.MASIRO, input = url, catalog = catalog, split = true,
+            titleOverride = "【完结】自选", volumes = setOf("4", "3"), volumeTitles = mapOf("4" to "01 台版"))
+        assertEquals(listOf("本篇 01", "外传 01 台版"), selection.selectedVolumes.map(selection::fullLabel))
+        assertEquals(listOf(1, 1), selection.positions().map { it.number })
+        val request = json.callAttr("loads", selection.payload("convert").toString())
+        val parts = directory.callAttr("plan", mobile.callAttr("_options", request), true).asList()
+        val emptyBook = py.getModule("src.novel_source").callAttr("NovelBook", "", "", url)
+        assertEquals(listOf("【完结】自选 本篇 01", "【完结】自选 外传 01 台版"),
+            parts.map { it.callAttr("apply", emptyBook)["title"].toString() })
     }
 
     @Test fun imageCodecAndBundledFontAreAvailable() {

@@ -44,27 +44,62 @@ class _NavEntry:
     chapters: list[_NavEntry] = field(default_factory=list)
 
 
-def _safe_filename(value: str, default: str = "book") -> str:
-    sanitized = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", value).strip(" .")
+def _filename_text(value: str) -> str:
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+', "_", value).strip(" .")
+
+
+def _safe_filename(value: str, default: str = "book", *, tail: str = "") -> str:
+    sanitized = _filename_text(value)
+    if len(sanitized) > 120 and tail and sanitized.endswith(tail) and len(tail) < 120:
+        sanitized = sanitized[:120 - len(tail)].rstrip(" .") + tail
+    # Android and browser storage use a 255-byte component limit, including .epub.
+    if len(sanitized.encode()) > 250:
+        suffix = tail if tail and sanitized.endswith(tail) and len(tail.encode()) < 246 else ""
+        prefix = sanitized.encode()[:250 - len(suffix.encode())].decode(errors="ignore")
+        sanitized = prefix.rstrip(" .") + suffix
     name = sanitized[:120].rstrip(" .") or default
     return f"_{name}" if ntpath.isreserved(name) else name
 
 
-def _numbered_epub(path: Path, number: int) -> Path:
-    suffix = ".epub" if number == 1 else f" ({number}).epub"
-    if os.name == "nt":
-        prefix = str(path.absolute().parent / suffix)
-        room = (259 - len(prefix.encode("utf-16-le")) // 2) * 2
-        encoding = "utf-16-le"
-    else:
-        room = 255 - len(suffix)
-        encoding = "utf-8"
-    stem = path.stem.encode(encoding)[:max(0, room)].decode(encoding, errors="ignore").rstrip(" .")
-    if not stem:
+def _fit_stem(stem: str, tail: str, room: int, encoding: str) -> str:
+    encoded = stem.encode(encoding)
+    if len(encoded) <= room:
+        return stem
+    if not stem.endswith(tail) or len(tail.encode(encoding)) >= room:
+        tail = ""
+    head = encoded[:max(0, room - len(tail.encode(encoding)))].decode(encoding, errors="ignore").rstrip(" .")
+    if not head:
         raise ValueError("输出目录过长，请选择更短的路径")
+    return head + tail
+
+
+def _numbered_epub(path: Path, number: int, tail: str = "", *, portable: bool = False) -> Path:
+    suffix = ".epub" if number == 1 else f" ({number}).epub"
+    stem = _fit_stem(path.stem, tail, 255 - len(suffix), "utf-8")
+    if os.name == "nt" and not portable:
+        prefix = str(path.absolute().parent / suffix)
+        stem = _fit_stem(stem, tail, 518 - len(prefix.encode("utf-16-le")), "utf-16-le")
     if ntpath.isreserved(stem):
         stem = "_" + stem[1:]
     return path.with_name(stem + suffix)
+
+
+def _volume_tail(book: NovelBook) -> str:
+    label = _filename_text(book.volume_label)
+    return f" {label}" if label else ""
+
+
+def book_filename(book: NovelBook, used: set[str] | None = None) -> str:
+    """Reserve browser download names using the same suffix and byte limits as files on disk."""
+    tail = _volume_tail(book)
+    path = Path(_safe_filename(book.title, tail=tail) + ".epub")
+    if used is None:
+        return path.name
+    for number in count(1):
+        name = _numbered_epub(path, number, tail, portable=True).name
+        if name.casefold() not in used:
+            used.add(name.casefold())
+            return name
 
 
 def _slug(value: str, default: str = "item") -> str:
@@ -219,7 +254,7 @@ class KindleNovelEpubConverter:
             else:
                 # Reserve the actual destination atomically, including other batches.
                 for number in count(1):
-                    candidate = _numbered_epub(output_path, number)
+                    candidate = _numbered_epub(output_path, number, _volume_tail(book))
                     try:
                         stream = candidate.open("xb")
                     except FileExistsError:
@@ -247,16 +282,15 @@ class KindleNovelEpubConverter:
         return str(output_path)
 
     def resolve_output_path(self, book: NovelBook, options: EpubConversionOptions) -> Path:
+        filename = book_filename(book)
         if options.output_path:
             path = Path(options.output_path)
-            if path.exists() and path.is_dir():
-                return path / f"{_safe_filename(book.title)}.epub"
-            if path.suffix.lower() != ".epub":
-                return path / f"{_safe_filename(book.title)}.epub"
+            if path.is_dir() or path.suffix.lower() != ".epub":
+                return path / filename
             return path
         if options.output_dir:
-            return Path(options.output_dir) / f"{_safe_filename(book.title)}.epub"
-        return Path.cwd() / "转换后" / f"{_safe_filename(book.title)}.epub"
+            return Path(options.output_dir) / filename
+        return Path.cwd() / "转换后" / filename
 
     def _write_epub_tree(self, book: NovelBook, root: Path) -> None:
         oebps = root / "OEBPS"
@@ -306,17 +340,24 @@ class KindleNovelEpubConverter:
 
         chapter_index = 0
         volume_index = 0
-        current_nav = nav_items
+        nav_stack = [nav_items]
         for entry in book.chapters:
             if self.check_active:
                 self.check_active()
+            depth = entry.nav_depth
+            if depth is None:
+                depth = 0 if entry.is_volume else len(nav_stack) - 1
+            if depth < 0 or depth >= len(nav_stack):
+                raise ValueError("章节目录缺少上级卷标题。")
+            del nav_stack[depth + 1:]
+            current_nav = nav_stack[-1]
             if entry.is_volume:
                 volume_index += 1
                 item_id = f"volume-{volume_index:04d}"
                 href = f"Text/{item_id}.xhtml"
                 volume_nav = _NavEntry(entry.title, href)
-                nav_items.append(volume_nav)
-                current_nav = volume_nav.chapters
+                current_nav.append(volume_nav)
+                nav_stack.append(volume_nav.chapters)
             else:
                 chapter_index += 1
                 item_id = f"chapter-{chapter_index:04d}"

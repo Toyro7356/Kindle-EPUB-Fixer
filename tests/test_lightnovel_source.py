@@ -11,6 +11,7 @@ from zipfile import ZipFile
 from lxml import etree
 from PIL import Image
 
+from src import source_service
 from src.novel_build import NovelBuildOptions, build_novel_epubs
 from src.sources.lightnovel import BASE_URL, LightNovelClient, LightNovelSource, _ChapterRef
 
@@ -142,7 +143,7 @@ class LightNovelTests(unittest.TestCase):
                 nav = etree.fromstring(epub.read("OEBPS/nav.xhtml"))
                 ncx = etree.fromstring(epub.read("OEBPS/toc.ncx"))
             self.assertEqual(nav.xpath("//*[local-name()='li'][*[local-name()='ol']]/*[local-name()='a']/text()"), [
-                "Volume 1", "Volume 3",
+                "01", "03",
             ])
             self.assertEqual(ncx.xpath("//*[local-name()='navPoint']/*[local-name()='navPoint']"
                                        "/*[local-name()='navLabel']/*[local-name()='text']/text()"), [
@@ -153,23 +154,24 @@ class LightNovelTests(unittest.TestCase):
                 source, NovelBuildOptions(book_url, output_dir=directory, volume_ids=("3", "1"), split_volumes=True),
                 source.log,
             )
-            self.assertEqual([Path(path).stem for path in separate], ["Example - Volume 1", "Example - Volume 3"])
+            self.assertEqual([Path(path).stem for path in separate], ["Example 01", "Example 03"])
 
     def test_volume_front_matter_overrides_metadata_and_reuses_cover(self):
         client = Mock(spec=LightNovelClient)
-        titles = ("錄入信息+下載", "出版资料", "第一章")
+        titles = ("錄入信息+下載", "出版资料", "封面上的少女", "序章")
         pages = (
             "<p>翻譯：Tester</p><img src='/ill.png'><img src='/cover.png' alt='封面'>"
             "<p>【簡介】<br>第一卷的<strong>简介</strong>。<br>第二段。</p><h2>CONTENTS</h2><p>第一章</p>",
             "<p>译者：Tester</p>",
             "<p>正文</p><img src='/scene.png'>",
+            "<p>简介：卷四介绍</p><img src='/scene.png'>",
         )
 
         def catalog(operation, **kwargs):
             if operation == "get-book-volumes":
                 return [
                     {"volume_id": index, "title": f"Volume {index}", "chapter_count": 1}
-                    for index in range(1, 4)
+                    for index in range(1, len(titles) + 1)
                 ]
             volume = int(kwargs["volume_id"])
             return [{"chapter_id": volume, "title": titles[volume - 1]}]
@@ -190,16 +192,21 @@ class LightNovelTests(unittest.TestCase):
         url = f"{BASE_URL}/cn/book/1"
         volumes, _ = source.inspect_catalog(url)
         self.assertEqual([volume.first_chapter_title for volume in volumes], list(titles))
-        self.assertEqual([volume.front_matter_detection for volume in volumes], ["title", "title", "none"])
+        self.assertEqual([volume.front_matter_detection for volume in volumes], ["title", "title", "none", "summary"])
+        rows = source_service.catalog(source, url)["volumes"]
+        self.assertEqual([row["front_matter_recognition"]["confidence"] for row in rows],
+                         ["high", "high", "medium", "medium"])
+        self.assertIn("不替换站点封面", rows[-1]["front_matter_recognition"]["basis"])
 
         with tempfile.TemporaryDirectory() as directory:
-            first, second, third = build_novel_epubs(
+            first, second, third, fourth = build_novel_epubs(
                 source, NovelBuildOptions(url, output_dir=directory, split_volumes=True), source.log,
             )
             for filename, desc, cover in (
                 (first, "第一卷的简介。\n第二段。", "Images/chapter-0001-002.png"),
                 (second, "Fallback summary", "Images/cover.png"),
                 (third, "Fallback summary", "Images/cover.png"),
+                (fourth, "卷四介绍", "Images/cover.png"),
             ):
                 with ZipFile(filename) as epub:
                     opf = etree.fromstring(epub.read("OEBPS/content.opf"))

@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · **English** · [Downloads and usage](README.en.md) · [All releases](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases)
 
+## [3.0.0-beta5] - 2026-12-26
+
+- LightNovel.fun, ESJZone and Masiro share one catalog format. Edit book and volume names, merge volumes in source order or export them separately. Merged books retain parent folders. Chapters stay in a flat list when the source has no reliable groups.
+- Windows, Android and the web app now use the same naming rules. Suggestions retain parts, side stories, editions and volume ranges. Review the evidence, confidence and conflicts before export. Manual names take precedence.
+- EPUB repair checks layout declarations, text, images and active vertical styles. It preserves language tags and reading direction when the evidence is mixed or inconclusive. Task details explain the decision.
+- LightNovel.fun is less likely to treat a regular first chapter as front matter. A synopsis alone no longer displaces an existing site cover.
+- Extract the [portable web app](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-PWA.zip) and run `python start.py` with Python 3. The app supports web novels, offline HTML import, batch repairs, chapter previews and bookshelf backups. It never buys or unlocks chapters.
+- Android uses the same signing certificate. Install directly over any public build from Beta 1 through Beta 4.
+
 ## [3.0.0-beta4] - 2026-12-21
 
 - Windows adds a Fake IP option under Settings → Network for Mihomo and similar proxies. It supports illustrations from any image host, cross-domain redirects, and custom IP ranges.

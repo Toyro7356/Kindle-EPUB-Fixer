@@ -61,7 +61,25 @@ async function matrix(page, folder, background, foreground, mobile = false) {
     await finished(name, "failed");
     assert.match(await page.innerText("#details"), /客户端/);
   }
-  return { samples, cancelDuringRepair: true, retry: true, oversizedRejected: true };
+  if (!mobile) {
+    await page.setInputFiles("#file", ["local-canary", "long-fonts", "broken", "local-canary"]
+      .map(name => path.join(folder, name + ".epub")));
+    await page.click("#run");
+    await page.waitForFunction(() => document.querySelector("#progress").value === 1,
+      null, { timeout: 60000 });
+    await page.click("#cancel");
+    assert.equal(await page.getAttribute("#status", "data-state"), "cancelled");
+    const done = await page.getAttribute(".save-book", "href");
+    assert.ok(done && await page.isVisible("#zip"));
+    await page.click("#run");
+    await page.waitForSelector("#zip:visible", { timeout: 60000 });
+    assert.equal(await page.getAttribute(".save-book", "href"), done);
+    assert.deepEqual(await page.locator("#books .state").allTextContents(), ["已完成", "已完成", "失败", "已完成"]);
+    assert.equal(await page.evaluate(() => window.activeDownloads.size), 4);
+    await page.click("#clear");
+    assert.equal(await page.evaluate(() => window.activeDownloads.size), 0);
+  }
+  return { samples, cancelDuringRepair: true, retry: true, oversizedRejected: true, batchResume: !mobile };
 }
 
 module.exports = { matrix };

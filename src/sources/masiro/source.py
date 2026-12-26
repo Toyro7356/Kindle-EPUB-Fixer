@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import threading
 from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
@@ -9,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import lxml.etree as etree
 
 from ...novel_build import NovelBuildOptions, build_novel_epub, missing_chapter_titles, read_novel_chapters, select_readable_chapters
+from ...novel_catalog import NovelCatalog
 from ...novel_source import NovelAsset, NovelBook, NovelReadOptions, NovelSearchResult
 from ...utils import LogCallback, _default_log
 from ..transport import image_type
@@ -39,13 +41,15 @@ class MasiroReader:
         self._purchase_spent = 0
 
     def read(self, book_url: str, options: NovelReadOptions) -> NovelBook:
+        return next(self.iter_books(book_url, options, split=False))
+
+    def iter_books(self, book_url: str, options: NovelReadOptions, *, split: bool) -> Iterator[NovelBook]:
         info = self.fetch_book_info(book_url)
         if not info.chapters:
             raise RuntimeError("No chapters found on the Masiro detail page")
 
-        assets: list[NovelAsset] = []
-        cover = self._download_cover(info)
-        selected = select_readable_chapters(info.chapters, options)
+        parts = NovelCatalog.from_info(info).plan(options, split)
+        selected = [ref for part in parts for ref in part.chapters]
         purchase_plan = self.purchase_plan(selected, info.account_balance)
         skipped = ()
         if self.auto_purchase:
@@ -74,35 +78,45 @@ class MasiroReader:
                 "Masiro request concurrency limited to "
                 f"{fetch_options.chapter_workers} normal worker(s) and 1 slow worker"
             )
-        chapters = read_novel_chapters(
-            selected,
-            assets,
-            self.fetch_chapter_html,
-            self._prepare_chapter_content,
-            self.log,
-            fetch_options,
-        )
+        cover = self._download_cover(info)
+        for part in parts:
+            selected = part.chapters
+            if not self.auto_purchase:
+                selected = [chapter for chapter in selected if chapter.cost <= 0]
+                if not selected:
+                    continue
+            assets: list[NovelAsset] = []
+            chapters = read_novel_chapters(
+                selected,
+                assets,
+                self.fetch_chapter_html,
+                self._prepare_chapter_content,
+                self.log,
+                fetch_options,
+            )
 
-        return NovelBook(
-            title=info.title,
-            author=info.author,
-            source_url=info.url,
-            language="zh-CN",
-            intro_html=info.intro_html,
-            description=info.description,
-            subjects=info.tags,
-            translators=info.translators,
-            publisher="Masiro",
-            status=info.status,
-            kind=info.kind,
-            word_count=info.word_count,
-            latest_chapter=info.latest_chapter,
-            cover=cover,
-            assets=assets,
-            chapters=chapters,
-            missing_chapters=missing_chapter_titles(selected, chapters),
-            skipped_chapters=skipped,
-        )
+            yield part.apply(NovelBook(
+                title=part.title,
+                author=info.author,
+                source_url=info.url,
+                language="zh-CN",
+                intro_html=info.intro_html,
+                description=info.description,
+                subjects=info.tags,
+                translators=info.translators,
+                publisher="Masiro",
+                status=info.status,
+                kind=info.kind,
+                word_count=info.word_count,
+                latest_chapter=info.latest_chapter,
+                cover=cover,
+                assets=assets,
+                chapters=chapters,
+                missing_chapters=missing_chapter_titles(selected, chapters),
+                skipped_chapters=skipped,
+            ))
+            # Include skipped titles once, including volumes with no accessible chapters.
+            skipped = ()
 
     def fetch_book_info(self, book_url: str) -> MasiroBookInfo:
         doc = self.client.get_document(book_url)
@@ -268,6 +282,9 @@ class MasiroSource:
 
     def read(self, book_url: str, options: NovelReadOptions) -> NovelBook:
         return self.reader.read(book_url, options)
+
+    def iter_books(self, book_url: str, options: NovelReadOptions, *, split: bool) -> Iterator[NovelBook]:
+        return self.reader.iter_books(book_url, options, split=split)
 
 
 def build_masiro_epub(options: MasiroBuildOptions, log: LogCallback = _default_log) -> str:

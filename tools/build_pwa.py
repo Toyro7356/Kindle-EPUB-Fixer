@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -54,49 +54,82 @@ def engine():
         for path in sorted((ROOT / "src").glob("*.py")):
             if path.stem not in excluded:
                 archive.writestr(ZipInfo("src/" + path.name), path.read_bytes(), compress_type=ZIP_DEFLATED)
-        archive.writestr(ZipInfo("browser_engine.py"), (WEB / "browser_engine.py").read_bytes(),
-                         compress_type=ZIP_DEFLATED)
+        # Only package the passive parsers. Exclude clients, sessions and purchases.
+        for name in ("content.py", "esjzone/parser.py", "esjzone/models.py", "esjzone/assets.py",
+                     "esjzone/html_utils.py", "masiro/parser.py", "masiro/models.py"):
+            path = ROOT / "src/sources" / name
+            archive.writestr(ZipInfo("src/sources/" + name), path.read_bytes(), compress_type=ZIP_DEFLATED)
+        for name in ("browser_engine.py", "preview.py", "webpage.py"):
+            archive.writestr(ZipInfo(name), (WEB / name).read_bytes(), compress_type=ZIP_DEFLATED)
     return output.getvalue()
 
 
-def icon(size, maskable=False):
-    image = Image.new("RGB", (1024, 1024), "#13665b")
-    draw = ImageDraw.Draw(image)
-    draw.polygon([(198, 270), (354, 278), (488, 332), (488, 766), (348, 714), (198, 706)], "#f4fffc")
-    draw.polygon([(826, 270), (670, 278), (536, 332), (536, 766), (676, 714), (826, 706)], "#f4fffc")
-    draw.polygon([(646, 220), (746, 220), (746, 524), (696, 474), (646, 524)], "#eda970")
-    if not maskable:
-        image = image.crop((80, 80, 944, 944))
+def icon(size):
     output = io.BytesIO()
-    image.resize((size, size), Image.Resampling.LANCZOS).save(output, "PNG")
+    with Image.open(ROOT / "android/art/smile/original.png") as image:
+        image.resize((size, size), Image.Resampling.LANCZOS).save(output, "PNG")
     return output.getvalue()
 
 
-def build(source, output, download=False):
+def maskable_icon():
+    layers = ROOT / "android/app/src/main/res/drawable-xxxhdpi"
+    output = io.BytesIO()
+    with (Image.open(layers / "launcher_smile_back.webp") as back,
+          Image.open(layers / "launcher_smile_face.webp") as face):
+        icon = Image.alpha_composite(back.convert("RGBA"), face.convert("RGBA"))
+        icon.resize((512, 512), Image.Resampling.LANCZOS).save(output, "PNG")
+    return output.getvalue()
+
+
+def build(source, output, download=False, bundle=None):
     files = dict(runtime_files(source, download))
     files["engine.zip"] = engine()
-    for name in ("index.html", "style.css", "app.js", "worker.js", "offline.js", "manifest.webmanifest"):
+    for name in ("index.html", "style.css", "app.js", "bundle.js", "library.js", "reader.js",
+                 "backup.js", "backup-worker.js", "web-import.js", "web-source.js", "web-helper.js",
+                 "worker.js", "offline.js", "manifest.webmanifest"):
         files[name] = (WEB / name).read_bytes()
     files["icon-192.png"] = icon(192)
     files["icon-512.png"] = icon(512)
-    files["maskable.png"] = icon(512, maskable=True)
+    files["maskable.png"] = maskable_icon()
+    files["library.svg"] = (ROOT / "android/art/library.svg").read_bytes()
+    files["LICENSE.txt"] = (ROOT / "LICENSE").read_bytes()
     worker = (WEB / "sw.js").read_text("utf-8")
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
     version = hashlib.sha256((json.dumps(hashes, sort_keys=True) + worker).encode()).hexdigest()[:24]
     files["index.html"] = files["index.html"].replace(b"__BUILD_ID__", version.encode())
     hashes["index.html"] = hashlib.sha256(files["index.html"]).hexdigest()
-    files["sw.js"] = worker.replace("__BUILD_ID__", version).replace("__ASSET_DIGESTS__", json.dumps(hashes)).encode()
+    files["sw.js"] = (worker.replace("__BUILD_ID__", version)
+                      .replace("__ASSET_DIGESTS__", json.dumps(hashes))
+                      .replace("__OFFLINE_HTML__", json.dumps(files["index.html"].decode("utf-8")))
+                      .encode("utf-8"))
     for name, data in files.items():
         path = output / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     print(f"{len(files)} files, {sum(map(len, files.values())):,} bytes in {output}")
+    if bundle:
+        bundle.parent.mkdir(parents=True, exist_ok=True)
+        with ZipFile(bundle, "w", compression=ZIP_DEFLATED) as archive:
+            archive.write(ROOT / "tools/pwa/serve.py", "start.py")
+            for name, data in files.items():
+                archive.writestr("www/" + name, data)
+        print(f"Extract {bundle} and run python start.py")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runtime", type=Path, default=ROOT / "build" / f"pyodide-{PYODIDE}")
+    parser.add_argument("--runtime", type=Path, help="Directory containing the pinned Pyodide files")
     parser.add_argument("--download", action="store_true", help="Fetch missing locked runtime files at build time")
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "pwa")
+    parser.add_argument("--bundle", type=Path, help="Also write a portable ZIP with a local launcher")
+    parser.add_argument("--serve", action="store_true", help="Serve the build at http://127.0.0.1:8010/")
     args = parser.parse_args()
-    build(args.runtime, args.output, args.download)
+    runtime = args.runtime or ROOT / "build" / f"pyodide-{PYODIDE}"
+    if args.runtime is None and not runtime.exists():
+        previous = ROOT / "build/pwa/runtime"
+        if all((previous / name).is_file() for name in DIGESTS):
+            runtime = previous
+    build(runtime, args.output, args.download, args.bundle)
+    if args.serve:
+        from pwa.serve import serve
+        serve(args.output, 8010, True)

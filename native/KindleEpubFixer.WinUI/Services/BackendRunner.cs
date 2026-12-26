@@ -20,11 +20,15 @@ public sealed record BackendProgress(string Status, int Progress, string? Output
     }
 }
 public sealed record MasiroPurchasePlan(int ChapterCount, int TotalCost, int? AccountBalance, bool LoggedIn = true);
-public sealed record SourceVolume(string Id, string Title, int ChapterCount, string FirstChapterTitle, string FrontMatterDetection);
+public sealed record SourceVolume(string Id, string Title, int ChapterCount, string FirstChapterTitle,
+    string FrontMatterDetection, string ExportLabel, bool NumberDetected, string Evidence,
+    string FrontMatterEvidence, string ParentPath);
 public sealed record SourceResourceLink(string Label, string Url);
 public sealed record SourceResourcePost(
     string VolumeTitle, string ChapterTitle, string ReaderUrl, string Access, int CoinPrice, IReadOnlyList<SourceResourceLink> Links, string ChapterId);
-public sealed record SourceCatalog(IReadOnlyList<SourceVolume> Volumes, IReadOnlyList<SourceResourcePost>? ResourcePosts);
+public sealed record SourceCatalog(string Title, string OriginalTitle,
+    IReadOnlyList<SourceVolume> Volumes, IReadOnlyList<SourceResourcePost>? ResourcePosts,
+    string Evidence = "", int ChapterCount = 0);
 
 public sealed class BackendRunner(bool allowFakeIp = false)
 {
@@ -56,6 +60,8 @@ public sealed class BackendRunner(bool allowFakeIp = false)
         IReadOnlyList<string> volumeIds,
         bool splitVolumes,
         IReadOnlyDictionary<string, bool> frontMatterOverrides,
+        string title,
+        IReadOnlyDictionary<string, string> volumeTitles,
         Action<string> onLog,
         Action<BackendProgress> onProgress,
         CancellationToken cancellationToken)
@@ -78,14 +84,14 @@ public sealed class BackendRunner(bool allowFakeIp = false)
                 psi.ArgumentList.Add("--novel-approved-chapters");
                 psi.ArgumentList.Add(count.ToString());
             }
-            foreach (var id in volumeIds)
+            AddVolumeArguments(psi, volumeIds, splitVolumes);
+            if (!string.IsNullOrWhiteSpace(title))
             {
-                psi.ArgumentList.Add("--novel-volume");
-                psi.ArgumentList.Add(id);
+                psi.ArgumentList.Add($"--novel-title={title}");
             }
-            if (splitVolumes)
+            foreach (var (id, label) in volumeTitles)
             {
-                psi.ArgumentList.Add("--novel-split-volumes");
+                psi.ArgumentList.Add($"--novel-volume-title={id}={label}");
             }
             foreach (var (id, useFrontMatter) in frontMatterOverrides)
             {
@@ -104,16 +110,17 @@ public sealed class BackendRunner(bool allowFakeIp = false)
         string bookUrl,
         string? cookie,
         string? userAgent,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool titleOnly = false)
     {
         return await WithCookieFileAsync(cookie, cancellationToken, async cookieFile =>
         {
             var psi = CreateNovelStartInfo(sourceId, bookUrl, null, cookieFile, userAgent,
                 false, null, null, null, null);
-            psi.ArgumentList.Add("--novel-list-volumes");
+            psi.ArgumentList.Add(titleOnly ? "--novel-preview-title" : "--novel-list-volumes");
             SourceCatalog? catalog = null;
             await RunAsync(psi, _ => { }, _ => { }, cancellationToken, onCatalog: result => catalog = result);
-            return catalog ?? throw new InvalidOperationException("后端未返回卷目录。");
+            return catalog ?? throw new InvalidOperationException("后端未返回书籍信息。");
         });
     }
 
@@ -142,15 +149,7 @@ public sealed class BackendRunner(bool allowFakeIp = false)
         {
             var psi = CreateNovelStartInfo("lightnovel", bookUrl, null, cookieFile, null, false, null, null, null, null);
             psi.ArgumentList.Add("--lightnovel-preview");
-            foreach (var id in volumes)
-            {
-                psi.ArgumentList.Add("--novel-volume");
-                psi.ArgumentList.Add(id);
-            }
-            if (splitVolumes)
-            {
-                psi.ArgumentList.Add("--novel-split-volumes");
-            }
+            AddVolumeArguments(psi, volumes, splitVolumes);
             AddResourceArguments(psi, resources);
             MasiroPurchasePlan? plan = null;
             await RunAsync(psi, _ => { }, _ => { }, cancellationToken, onPurchasePlan: result => plan = result);
@@ -212,47 +211,27 @@ public sealed class BackendRunner(bool allowFakeIp = false)
         }
     }
 
-    public async Task<MasiroPurchasePlan> PreviewMasiroPurchaseAsync(
-        string bookUrl,
-        string? cookie,
-        string? userAgent,
-        int? maxChapters,
-        int? chapterStart,
-        int? chapterEnd,
-        CancellationToken cancellationToken)
+    internal static void AddVolumeArguments(ProcessStartInfo psi, IReadOnlyList<string> ids, bool split)
     {
-        string? cookieFile = null;
-        try
-        {
-            if (!string.IsNullOrWhiteSpace(cookie))
-            {
-                cookieFile = Path.Combine(Path.GetTempPath(), $"kindle-epub-fixer-masiro-{Guid.NewGuid():N}.cookie.txt");
-                await File.WriteAllTextAsync(cookieFile, CleanCookieHeader(cookie), Utf8NoBom, cancellationToken);
-            }
+        foreach (var id in ids)
+            psi.ArgumentList.Add($"--novel-volume={id}");
+        if (split) psi.ArgumentList.Add("--novel-split-volumes");
+    }
 
-            var psi = CreateMasiroPreviewStartInfo(bookUrl, cookieFile, userAgent, maxChapters, chapterStart, chapterEnd);
-            MasiroPurchasePlan? plan = null;
-            await RunAsync(
-                psi,
-                _ => { },
-                _ => { },
-                cancellationToken,
-                purchasePlan => plan = purchasePlan);
-            return plan ?? throw new InvalidOperationException("Backend did not return a Masiro purchase preview.");
-        }
-        finally
+    public async Task<MasiroPurchasePlan> PreviewMasiroPurchaseAsync(
+        string bookUrl, string? cookie, string? userAgent, int? maxChapters, int? chapterStart, int? chapterEnd,
+        IReadOnlyList<string> volumes, bool splitVolumes, CancellationToken cancellationToken)
+    {
+        return await WithCookieFileAsync(cookie, cancellationToken, async cookieFile =>
         {
-            if (!string.IsNullOrWhiteSpace(cookieFile))
-            {
-                try
-                {
-                    File.Delete(cookieFile);
-                }
-                catch
-                {
-                }
-            }
-        }
+            var psi = CreateNovelStartInfo("masiro", bookUrl, null, cookieFile, userAgent,
+                false, null, maxChapters, chapterStart, chapterEnd);
+            psi.ArgumentList.Add("--masiro-preview");
+            AddVolumeArguments(psi, volumes, splitVolumes);
+            MasiroPurchasePlan? plan = null;
+            await RunAsync(psi, _ => { }, _ => { }, cancellationToken, onPurchasePlan: result => plan = result);
+            return plan ?? throw new InvalidOperationException("后端未返回真白萌解锁报价。");
+        });
     }
 
     private static string CleanCookieHeader(string cookie)
@@ -370,6 +349,7 @@ public sealed class BackendRunner(bool allowFakeIp = false)
                         }
                         break;
                     case "volumes":
+                    case "novel_title":
                         onCatalog?.Invoke(ReadSourceCatalog(root));
                         break;
                     case "session":
@@ -416,19 +396,34 @@ public sealed class BackendRunner(bool allowFakeIp = false)
         return outputPath;
     }
 
-    private static SourceCatalog ReadSourceCatalog(JsonElement root)
+    internal static SourceCatalog ReadSourceCatalog(JsonElement root)
     {
+        static string Evidence(JsonElement item, string field = "recognition") =>
+            item.TryGetProperty(field, out var evidence) && evidence.TryGetProperty("summary", out var summary)
+                ? summary.GetString() ?? "" : "";
+        var evidence = Evidence(root);
+        if (root.TryGetProperty("conflicts", out var conflicts))
+            evidence = string.Join("\n", new[] { evidence }.Concat(conflicts.EnumerateArray().Select(item => item.GetString()))
+                .Where(line => !string.IsNullOrWhiteSpace(line)));
+        var count = root.TryGetProperty("chapter_count", out var total) ? total.GetInt32() : 0;
+        var bookTitle = root.GetProperty("title").GetString()!;
+        var originalTitle = root.GetProperty("original_title").GetString()!;
         var volumes = root.GetProperty("volumes").EnumerateArray()
             .Select(item => new SourceVolume(
                 item.GetProperty("id").GetString()!,
                 item.GetProperty("title").GetString()!,
                 item.GetProperty("chapter_count").GetInt32(),
                 item.TryGetProperty("first_chapter_title", out var title) ? title.GetString() ?? "" : "",
-                item.TryGetProperty("front_matter_detection", out var detection) ? detection.GetString() ?? "unknown" : "unknown"))
+                item.TryGetProperty("front_matter_detection", out var detection) ? detection.GetString() ?? "unknown" : "unknown",
+                item.GetProperty("export_label").GetString()!,
+                item.GetProperty("number_detected").GetBoolean(), Evidence(item),
+                Evidence(item, "front_matter_recognition"),
+                item.TryGetProperty("ancestors", out var parents)
+                    ? string.Join(" ", parents.EnumerateArray().Select(p => p.GetProperty("title").GetString())) : ""))
             .ToArray();
         if (!root.TryGetProperty("resource_posts", out var posts) || posts.ValueKind != JsonValueKind.Array)
         {
-            return new SourceCatalog(volumes, null);
+            return new SourceCatalog(bookTitle, originalTitle, volumes, null, evidence, count);
         }
         var resources = posts.EnumerateArray().Select(item => new SourceResourcePost(
             item.GetProperty("volume_title").GetString()!,
@@ -440,7 +435,7 @@ public sealed class BackendRunner(bool allowFakeIp = false)
                 .Select(link => new SourceResourceLink(link[0].GetString()!, link[1].GetString()!))
                 .ToArray(),
             item.GetProperty("chapter_id").GetString()!)).ToArray();
-        return new SourceCatalog(volumes, resources);
+        return new SourceCatalog(bookTitle, originalTitle, volumes, resources, evidence, count);
     }
 
     private static ProcessStartInfo CreateBaseStartInfo()
@@ -552,43 +547,4 @@ public sealed class BackendRunner(bool allowFakeIp = false)
         return psi;
     }
 
-    private ProcessStartInfo CreateMasiroPreviewStartInfo(
-        string bookUrl,
-        string? cookieFile,
-        string? userAgent,
-        int? maxChapters,
-        int? chapterStart,
-        int? chapterEnd)
-    {
-        var psi = CreateSourceStartInfo();
-        psi.ArgumentList.Add("--masiro-url");
-        psi.ArgumentList.Add(bookUrl);
-        psi.ArgumentList.Add("--masiro-preview");
-        if (!string.IsNullOrWhiteSpace(cookieFile))
-        {
-            psi.ArgumentList.Add("--masiro-cookie-file");
-            psi.ArgumentList.Add(cookieFile);
-        }
-        if (!string.IsNullOrWhiteSpace(userAgent))
-        {
-            psi.ArgumentList.Add("--masiro-user-agent");
-            psi.ArgumentList.Add(userAgent);
-        }
-        if (maxChapters is > 0)
-        {
-            psi.ArgumentList.Add("--max-chapters");
-            psi.ArgumentList.Add(maxChapters.Value.ToString());
-        }
-        if (chapterStart is > 0)
-        {
-            psi.ArgumentList.Add("--chapter-start");
-            psi.ArgumentList.Add(chapterStart.Value.ToString());
-        }
-        if (chapterEnd is > 0)
-        {
-            psi.ArgumentList.Add("--chapter-end");
-            psi.ArgumentList.Add(chapterEnd.Value.ToString());
-        }
-        return psi;
-    }
 }

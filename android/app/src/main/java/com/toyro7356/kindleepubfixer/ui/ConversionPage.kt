@@ -5,7 +5,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,7 +35,7 @@ fun ConversionPage(
     val current = state.catalog
     val resources = current?.resources
     var showChapters by rememberSaveable(state.input) { mutableStateOf(false) }
-    if (showChapters && current != null) ChapterDialog(current.chapters, state, controller) { showChapters = false }
+    if (showChapters && current != null) ChapterDialog(state, controller) { showChapters = false }
     state.quote?.let { quote ->
         Quotation(quote, state, onCancel = controller::dismissQuote, onApprove = { onStart(); controller.confirm() })
     }
@@ -120,13 +119,27 @@ fun ConversionPage(
             }
         }
         if (current != null) {
-            if (current.title.isNotBlank()) item("book") {
+            if (current.title.isNotBlank() || resources == null) item("book") {
                 Panel {
-                    Text(current.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Hint(listOf(current.author, "${current.chapters.size} 章").filter(String::isNotBlank).joinToString(" · "))
+                    Text(current.originalTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Hint(listOf(current.author, "${current.count} 章").filter(String::isNotBlank).joinToString(" · "))
+                    if (resources == null) {
+                        OutlinedTextField(value = state.exportTitle, singleLine = true, enabled = idle,
+                            modifier = Modifier.fillMaxWidth(), label = { Text("导出书名") },
+                            onValueChange = { title -> controller.edit { it.copy(titleOverride = title) } })
+                        if (state.titleOverride != null) TextButton(enabled = idle,
+                            onClick = { controller.edit { it.copy(titleOverride = null) } }) {
+                            Text("恢复建议书名 · ${current.title}")
+                        }
+                        if (current.evidence.isNotBlank()) Hint(current.evidence, lines = 5)
+                        current.conflicts.forEach { Hint(it, lines = 4) }
+                    }
                     if (current.description.isNotBlank()) Hint(current.description, lines = 4)
                     if (current.chapters.isNotEmpty()) {
-                        OutlinedButton(onClick = { showChapters = true }, enabled = idle) { Text("浏览章节并选择范围") }
+                        OutlinedButton(onClick = { showChapters = true },
+                            enabled = idle && (current.volumes.isEmpty() || state.volumes.isNotEmpty())) {
+                            Text("浏览所选章节并设置范围")
+                        }
                     }
                 }
             }
@@ -174,7 +187,7 @@ fun ConversionPage(
                         }
                         val rangeError = state.rangeError
                         if (rangeError != null) Text(rangeError, color = MaterialTheme.colorScheme.error)
-                        else Hint(if (state.split) "范围分别应用到每卷，留空则导出全卷。" else "从第 1 章开始计数，留空则导出全部可读章节。")
+                        else Hint(if (state.split) "范围分别应用到每卷，留空则导出全卷。" else "从所选内容的第 1 章开始计数，留空则导出全部可读章节。")
                         if (current.volumes.isNotEmpty()) {
                             ToggleRow("按卷独立导出", "关闭后合并为一本 EPUB", state.split, idle) { value ->
                                 controller.edit { it.copy(split = value) }
@@ -183,9 +196,20 @@ fun ConversionPage(
                     }
                 }
                 item("build") {
-                    val ready = idle && state.rangeError == null &&
+                    val ready = idle && state.rangeError == null && state.namingError == null &&
                         (current.volumes.isEmpty() || state.volumes.isNotEmpty())
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val selected = state.selectedVolumes
+                        val names = selected.map { state.fullLabel(it).lowercase() }
+                        state.namingError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        if (names.distinct().size < names.size) Hint("所选卷名重复，导出时将自动追加 (2)、(3) 等序号。")
+                        if (state.split || selected.size == 1) {
+                            val first = selected.firstOrNull()
+                            if (first != null) {
+                                val title = listOf(state.exportTitle.trim(), state.fullLabel(first)).filter(String::isNotBlank).joinToString(" ")
+                                Hint("首本书名 · $title", lines = 3)
+                            }
+                        } else if (selected.size > 1) Hint("合并为一本 EPUB，卷名将显示在目录中。")
                         PrimaryAction("转制可读章节", R.drawable.ic_openbook, enabled = ready) {
                             onStart()
                             controller.request("convert")
@@ -224,14 +248,15 @@ private fun RangeInput(label: String, text: String, modifier: Modifier, idle: Bo
 }
 
 @Composable
-private fun ChapterDialog(chapters: List<Chapter>, state: ConversionState, controller: Conversion, dismiss: () -> Unit) {
+private fun ChapterDialog(state: ConversionState, controller: Conversion, dismiss: () -> Unit) {
+    val chapters = remember(state) { state.positions() }
     var first by remember { mutableIntStateOf(0) }
     AlertDialog(
         onDismissRequest = dismiss, title = { Text(if (first == 0) "选择起始章节" else "选择结束章节") },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 430.dp)) {
-                itemsIndexed(chapters) { index, chapter ->
-                    val number = index + 1
+                if (state.split) item { Hint("所选范围会分别应用到每卷。") }
+                items(chapters) { (chapter, number, volume) ->
                     val selected = if (first > 0) first == number
                         else number in (state.start.toIntOrNull() ?: 1)..(state.end.toIntOrNull() ?: chapters.size)
                     Row(Modifier.fillMaxWidth().clickable {
@@ -243,7 +268,10 @@ private fun ChapterDialog(chapters: List<Chapter>, state: ConversionState, contr
                     }.heightIn(min = 54.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(number.toString(), color = MaterialTheme.colorScheme.primary)
-                        Text(chapter.title, Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f)) {
+                            if (volume.isNotEmpty()) Hint(volume)
+                            Text(chapter.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
                         if (chapter.cost > 0) Text("${chapter.cost} 币", color = MaterialTheme.colorScheme.tertiary)
                         if (selected) Mark(R.drawable.ic_done, size = 16.dp, tint = MaterialTheme.colorScheme.primary)
                     }
@@ -264,20 +292,27 @@ private fun VolumeCard(volume: Volume, state: ConversionState, controller: Conve
         }.heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Checkbox(selected, onCheckedChange = null, enabled = idle)
-            Text(volume.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(volume.fullTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             Hint("${volume.count} 章")
         }
         if (selected) {
+            OutlinedTextField(
+                value = state.label(volume), label = { Text("导出卷名") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), enabled = idle,
+                onValueChange = { label ->
+                    controller.edit { it.copy(volumeTitles = it.volumeTitles + (volume.id to label)) }
+                },
+            )
+            if (volume.id in state.volumeTitles) TextButton(enabled = idle, onClick = {
+                controller.edit { it.copy(volumeTitles = it.volumeTitles - volume.id) }
+            }) { Text("恢复建议卷名 · ${volume.label.ifBlank { "留空" }}") }
+            if (volume.evidence.isNotBlank()) Hint(volume.evidence, lines = 5)
             val first = volume.first.ifBlank { "未获取标题" }
             Hint("首章 · $first")
+        }
+        if (selected && state.source == Source.LIGHT) {
             val choice = state.overrides[volume.id]
-            val detected = when (volume.detection) {
-                "title" -> "标题符合卷首特征"
-                "summary" -> "首章包含简介"
-                "unknown" -> "导出时自动识别"
-                else -> "使用站点资料"
-            }
-            Hint("$detected。用作卷首时会提取封面和简介。")
+            Hint("卷首 · ${volume.frontEvidence}。用作卷首时会提取封面和简介。", lines = 5)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(null to "自动", true to "首章作卷首", false to "站点资料").forEach { (value, label) ->
                     FilterChip(selected = choice == value, enabled = idle, onClick = {

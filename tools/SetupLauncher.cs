@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("Kindle EPUB Fixer")]
 [assembly: AssemblyCopyright("Copyright © 2026 Kindle EPUB Fixer contributors")]
 [assembly: AssemblyVersion("3.0.0.0")]
-[assembly: AssemblyFileVersion("3.0.0.4")]
-[assembly: AssemblyInformationalVersion("3.0.0-beta4")]
+[assembly: AssemblyFileVersion("3.0.0.5")]
+[assembly: AssemblyInformationalVersion("3.0.0-beta5")]
 
 internal static partial class Installer
 {

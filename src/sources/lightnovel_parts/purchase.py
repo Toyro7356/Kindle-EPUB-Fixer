@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 
+from ...novel_catalog import NovelCatalog
 from ...novel_source import NovelReadOptions
 from .models import (
     LightNovelVolume,
@@ -71,7 +72,8 @@ class LightNovelPurchases:
                 raise ValueError("当前作品不属于 EPUB 资源帖。")
             refs = self._resource_refs(book_id, url, volumes, resource_ids)
         else:
-            refs = [ref for group in self._selected_chapters(book_id, url, volumes, options, split) for ref in group]
+            parts = self._plan(book_id, url, NovelCatalog("", volumes), options, split)
+            refs = [ref for part in parts for ref in part.chapters]
         return self._session_plan(self._purchase_targets(book_id, refs))
 
     def _purchase(self, book_id: str, refs: list[_ChapterRef]) -> None:

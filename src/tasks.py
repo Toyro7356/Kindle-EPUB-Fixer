@@ -42,6 +42,7 @@ class TaskResult:
     errors: list[str] = field(default_factory=list)
     missing_chapters: list[str] = field(default_factory=list)
     skipped_chapters: list[str] = field(default_factory=list)
+    recognition: list[str] = field(default_factory=list)
 
 
 class TaskCancelled(BaseException):
@@ -69,6 +70,8 @@ def _execute(request, progress, stopped):
     def log(message):
         if message.startswith("[Warning]"):
             result.warnings.append(message)
+        if message.startswith("[识别] "):
+            result.recognition.append(message.removeprefix("[识别] "))
         progress(Progress("log", message))
 
     def validated(issues):

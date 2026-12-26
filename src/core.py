@@ -83,6 +83,7 @@ def _apply_safe_repairs(
     temp_dir: str,
     opf_path: str,
     plan: ProcessingPlan,
+    content: ContentAnalysis,
     log: LogCallback,
 ) -> None:
     book_type = plan.book_type
@@ -115,7 +116,9 @@ def _apply_safe_repairs(
     # Kindle chooses its CJK/Latin font set from language metadata.
     # Keep this repair in the always-safe stage so preserve-layout books
     # do not accidentally stay on the wrong font family bucket.
-    if fix_language_tags(opf_path):
+    if content.language.reason:
+        log(f"Kept original language metadata: {content.language.reason}")
+    elif fix_language_tags(opf_path, content.language):
         log("Updated language metadata from book content")
 
     resource_fixed = repair_local_asset_references(opf_path)
@@ -167,16 +170,11 @@ def _apply_reflow_repairs(
         log(f"Removed {stale_removed} stale svg manifest properties")
 
 
-def _apply_novel_compat_repairs(opf_path: str, book_type: str, log: LogCallback) -> None:
-    if book_type != "novel":
-        return
-
-    # These two downgrades are safe compatibility fixes for non-Japanese novels
-    # and should still run even when the broader preserve-layout path is chosen.
-    if fix_spine_direction_for_novel(opf_path):
+def _apply_novel_compat_repairs(opf_path: str, profile: BookProfile, log: LogCallback) -> None:
+    if fix_spine_direction_for_novel(opf_path, profile):
         log("Adjusted non-Japanese spine progression from rtl to ltr")
 
-    wm_fixed = fix_vertical_writing_mode(opf_path)
+    wm_fixed = fix_vertical_writing_mode(opf_path, profile)
     if wm_fixed:
         log(f"Downgraded vertical writing in {wm_fixed} locations")
 
@@ -204,7 +202,7 @@ def _build_processing_plan(book_type: str, profile: BookProfile) -> ProcessingPl
         book_type=book_type,
         preserve_layout=profile.preserve_layout,
         has_kobo_markers=profile.has_kobo_adobe_markers,
-        run_novel_compat_repairs=(book_type == "novel"),
+        run_novel_compat_repairs=(book_type == "novel" and profile.allow_direction_change),
         run_reflow_repairs=(not profile.preserve_layout),
     )
 
@@ -233,14 +231,21 @@ def process_files(
 
     log(f"Detected book type: {plan.book_type}")
     log(f"Detected layout mode: {profile.layout_mode}")
+    layout = "固定版式" if profile.layout_mode == "pre-paginated" else "可重排"
+    log(f"[识别] {layout} · {profile.recognition.summary}")
+    if profile.has_vertical_writing or profile.has_rtl_progression:
+        log(f"[识别] 书写方向 · {profile.writing_recognition(plan.run_novel_compat_repairs).summary}")
+    log(f"[识别] 语言 {content.language.target or '沿用原标签'} · {content.language.recognition.summary}")
     if plan.preserve_layout:
         log("Layout-sensitive structure detected; using preserve-layout repair mode")
     if plan.has_kobo_markers:
         log("Adobe Adept / Kobo markers detected")
 
-    _apply_safe_repairs(temp_dir, opf_path, plan, log)
+    _apply_safe_repairs(temp_dir, opf_path, plan, content, log)
     if plan.run_novel_compat_repairs:
-        _apply_novel_compat_repairs(opf_path, plan.book_type, log)
+        _apply_novel_compat_repairs(opf_path, profile, log)
+    elif profile.has_vertical_writing or profile.has_rtl_progression:
+        log("Preserved original writing mode and reading direction")
     _apply_font_repairs(
         temp_dir,
         opf_path,

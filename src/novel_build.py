@@ -8,6 +8,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Optional, Protocol, TypeVar
 
+from .novel_catalog import select_readable_chapters
 from .novel_epub import EpubConversionOptions, KindleNovelEpubConverter
 from .novel_source import NovelAsset, NovelChapter, NovelReadOptions, NovelSource
 from .utils import LogCallback, _default_log
@@ -22,7 +23,6 @@ class ChapterReadable(ChapterSelectable, Protocol):
     url: str
 
 
-TSelectableChapter = TypeVar("TSelectableChapter", bound=ChapterSelectable)
 TChapter = TypeVar("TChapter", bound=ChapterReadable)
 TPage = TypeVar("TPage")
 
@@ -47,6 +47,8 @@ class NovelBuildOptions:
     volume_ids: tuple[str, ...] = ()
     split_volumes: bool = False
     front_matter_overrides: dict[str, bool] = field(default_factory=dict)
+    title_override: str = ""
+    volume_title_overrides: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -86,25 +88,6 @@ def _is_timeout_error(error: Exception) -> bool:
         return True
     text = str(error).lower()
     return "timed out" in text or "timeout" in text
-
-
-def select_readable_chapters(
-    chapters: list[TSelectableChapter],
-    options: NovelReadOptions,
-) -> list[TSelectableChapter]:
-    selected = [chapter for chapter in chapters if not chapter.is_volume]
-    if options.chapter_start is not None or options.chapter_end is not None:
-        start = max(1, options.chapter_start or 1)
-        end = options.chapter_end or len(selected)
-        if end < start:
-            raise RuntimeError("Invalid chapter range: end is before start")
-        selected = selected[start - 1 : end]
-    elif options.max_chapters is not None:
-        selected = selected[: max(0, options.max_chapters)]
-
-    if not selected:
-        raise RuntimeError("No readable chapters matched the requested range")
-    return selected
 
 
 def missing_chapter_titles(selected: list[TChapter], chapters: list[NovelChapter]) -> tuple[str, ...]:
@@ -204,6 +187,7 @@ def read_novel_chapters(
                 content_html=content_html,
                 source_url=entry.url,
                 head_css=head_css,
+                volume_id=getattr(entry, "volume_id", ""),
             ))
 
     with ThreadPoolExecutor(max_workers=normal_workers) as normal_executor, ThreadPoolExecutor(max_workers=slow_workers) as slow_executor:
@@ -276,6 +260,8 @@ def iter_novel_epubs(
         chapter_retries=options.chapter_retries,
         volume_ids=options.volume_ids,
         front_matter_overrides=options.front_matter_overrides,
+        title_override=options.title_override,
+        volume_title_overrides=options.volume_title_overrides,
     )
     if options.split_volumes:
         read_books = source.iter_books if hasattr(type(source), "iter_books") else getattr(source, "read_books", None)

@@ -41,6 +41,7 @@ def sample(folder):
     (folder / "expected.json").write_text(json.dumps(summary, ensure_ascii=False), "utf-8")
     (folder / "broken.epub").write_bytes(b"Invalid book")
     (folder / "cover.png").write_bytes(cover.data)
+    (folder / "chapter.woff2").write_bytes(font.data)
     (folder / "art.png").write_bytes(picture("#954611"))
 
 

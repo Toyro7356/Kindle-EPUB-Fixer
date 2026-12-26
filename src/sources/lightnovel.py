@@ -12,9 +12,11 @@ from urllib.parse import urljoin, urlsplit
 import lxml.html
 
 from ..image_codec import image_size
-from ..novel_build import missing_chapter_titles, read_novel_chapters, select_readable_chapters
+from ..novel_build import missing_chapter_titles, read_novel_chapters
+from ..novel_catalog import BookPart, NovelCatalog
 from ..novel_html import fragment
-from ..novel_source import NovelAsset, NovelBook, NovelChapter, NovelReadOptions
+from ..novel_naming import export_title
+from ..novel_source import NovelAsset, NovelBook, NovelReadOptions
 from ..utils import LogCallback
 from .content import decode_data_image, lazy_image_source, _inner_html
 from .transport import image_type
@@ -66,18 +68,22 @@ class LightNovelSource(LightNovelPurchases):
     def search(self, keyword: str, page: int = 1):
         raise ValueError("请使用轻之国度的书籍详情页地址。")
 
+    def fetch_title(self, book_url: str) -> str:
+        book_id, url = _book_address(book_url)
+        return str(self._book_details(book_id, url).get("title") or "").strip()
+
     def list_volumes(self, book_url: str) -> list[LightNovelVolume]:
         book_id, url = _book_address(book_url)
         entries = self.client.catalog("get-book-volumes", referer=url, book_id=book_id)
         volumes = [
             LightNovelVolume(
                 str(entry["volume_id"]),
-                str(entry.get("title") or entry.get("origin_title") or f"卷 {index}"),
+                str(entry.get("title") or entry.get("origin_title") or "").strip() or "未命名卷",
                 int(entry.get("chapter_count") or 0),
                 str(entry.get("cover_url") or entry.get("cover") or ""),
                 str(entry.get("summary") or entry.get("description") or entry.get("intro") or "").strip(),
             )
-            for index, entry in enumerate(entries, 1)
+            for entry in entries
         ]
         if not volumes:
             raise RuntimeError("轻之国度没有返回可导出的卷。")
@@ -86,14 +92,19 @@ class LightNovelSource(LightNovelPurchases):
     def read(self, book_url: str, options: NovelReadOptions) -> NovelBook:
         return self.read_books(book_url, options, split=False)[0]
 
-    def inspect_catalog(self, book_url: str) -> tuple[list[LightNovelVolume], list[LightNovelResourcePost] | None]:
+    def inspect_catalog(self, book_url: str, *, with_title: bool = False):
+        title, volumes, posts = self.inspect_book(book_url)
+        return (NovelCatalog(title, volumes) if with_title else volumes), posts
+
+    def inspect_book(self, book_url: str) -> tuple[str, list[LightNovelVolume], list[LightNovelResourcePost] | None]:
         book_id, url = _book_address(book_url)
         self.client.check_configured_session()
         details = self._book_details(book_id, url)
+        title = str(details.get("title") or "").strip()
         volumes = self.list_volumes(url)
         if not _is_epub_resource(details):
             with ThreadPoolExecutor(max_workers=4) as pool:
-                return list(pool.map(lambda volume: self._inspect_front_matter(book_id, url, volume), volumes)), None
+                return title, list(pool.map(lambda volume: self._inspect_front_matter(book_id, url, volume), volumes)), None
 
         def inspect_volume(volume: LightNovelVolume) -> list[LightNovelResourcePost]:
             posts = []
@@ -114,7 +125,7 @@ class LightNovelSource(LightNovelPurchases):
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             posts = [post for group in pool.map(inspect_volume, volumes) for post in group]
-        return volumes, posts
+        return title, volumes, posts
 
     def _inspect_front_matter(self, book_id: str, url: str, volume: LightNovelVolume) -> LightNovelVolume:
         try:
@@ -144,25 +155,15 @@ class LightNovelSource(LightNovelPurchases):
             self.log(f"无法检查「{volume.title}」的第一章：{error}")
             return volume
 
-    def _selected_chapters(self, book_id: str, url: str, volumes: list[LightNovelVolume],
-                           options: NovelReadOptions, split: bool) -> list[list[_ChapterRef]]:
-        unknown = set(options.volume_ids) - {volume.id for volume in volumes}
-        if unknown:
-            raise ValueError("找不到所选卷，请重新读取卷目录：" + "、".join(sorted(unknown)))
-        selected = [volume for volume in volumes if not options.volume_ids or volume.id in options.volume_ids]
-        unknown_overrides = options.front_matter_overrides.keys() - {volume.id for volume in selected}
-        if unknown_overrides:
-            raise ValueError("卷首设置包含未选择的卷：" + "、".join(sorted(unknown_overrides)))
-        refs_by_volume = {}
-        for volume in selected:
-            refs_by_volume[volume.id] = [chapter for chapter, _ in self._volume_chapters(book_id, url, volume.id)]
-            if not refs_by_volume[volume.id]:
+    def _plan(self, book_id: str, url: str, catalog: NovelCatalog,
+              options: NovelReadOptions, split: bool) -> list[BookPart]:
+        refs = []
+        for volume in catalog.selected_volumes(options):
+            entries = self._volume_chapters(book_id, url, volume.id)
+            if not entries:
                 raise RuntimeError(f"「{volume.title}」没有可导出的章节。")
-        groups = [[volume] for volume in selected] if split else [selected]
-        return [
-            select_readable_chapters([ref for volume in group for ref in refs_by_volume[volume.id]], options)
-            for group in groups
-        ]
+            refs.extend(chapter for chapter, _ in entries)
+        return replace(catalog, chapters=tuple(refs)).plan(options, split)
 
     def read_books(self, book_url: str, options: NovelReadOptions, *, split: bool) -> list[NovelBook]:
         return list(self.iter_books(book_url, options, split=split))
@@ -174,11 +175,10 @@ class LightNovelSource(LightNovelPurchases):
         if _is_epub_resource(details):
             raise RuntimeError("这是 EPUB 资源帖。请使用卷目录里的链接下载原文件，再在「修复」页处理。")
         volumes = self.list_volumes(url)
-        selected = [volume for volume in volumes if not options.volume_ids or volume.id in options.volume_ids]
-        metadata, book_cover_url = self._metadata(details)
-        selected_groups = self._selected_chapters(book_id, url, volumes, options, split)
+        metadata, book_cover_url = self._metadata(details, options.title_override)
+        parts = self._plan(book_id, url, NovelCatalog(str(details.get("title") or ""), volumes), options, split)
         if self.auto_purchase:
-            self._purchase(book_id, [ref for group in selected_groups for ref in group])
+            self._purchase(book_id, [ref for part in parts for ref in part.chapters])
 
         covers = {}
 
@@ -191,6 +191,7 @@ class LightNovelSource(LightNovelPurchases):
             return "", self._chapter_details(book_id, chapter, timeout=timeout)
 
         volume_details: dict[str, tuple[NovelAsset | None, list[str]]] = {}
+        volume_covers = {v.id for v in volumes if v.cover_url}
 
         def prepare(_markup: str, data: dict, chapter: _ChapterRef, index: int, assets: list[NovelAsset]):
             if _is_locked(data):
@@ -210,8 +211,9 @@ class LightNovelSource(LightNovelPurchases):
                 node.drop_tree()
             override = options.front_matter_overrides.get(chapter.volume_id)
             summary = _volume_summary(wrapper, chapter.title) if chapter.is_first_in_volume and override is not False else []
+            detection = _front_matter_detection(chapter.title, summary) if chapter.is_first_in_volume else "none"
             is_front_matter = chapter.is_first_in_volume and (
-                override if override is not None else _front_matter_detection(chapter.title, summary) in ("title", "summary")
+                override if override is not None else detection in ("title", "summary")
             )
             cover = None
             portrait_cover = None
@@ -235,11 +237,14 @@ class LightNovelSource(LightNovelPurchases):
                 for attr in ("srcset", "data-srcset", "data-src", "data-original", "data-lazy-src"):
                     node.attrib.pop(attr, None)
             if is_front_matter:
-                volume_details[chapter.volume_id] = (explicit_cover or portrait_cover or cover, summary)
+                # A synopsis alone does not make an unlabeled illustration a better cover.
+                prefer_site = override is None and detection == "summary" and (
+                    book_cover_url or chapter.volume_id in volume_covers)
+                volume_details[chapter.volume_id] = (explicit_cover or (None if prefer_site else portrait_cover or cover), summary)
             return _inner_html(wrapper), ()
 
-        groups = [[volume] for volume in selected] if split else [selected]
-        for group, refs in zip(groups, selected_groups, strict=True):
+        for part in parts:
+            group, refs, labels = part.volumes, part.chapters, part.labels
             volume_details.clear()
             assets: list[NovelAsset] = []
             chapters = read_novel_chapters(refs, assets, fetch, prepare, self.log, options)
@@ -247,27 +252,6 @@ class LightNovelSource(LightNovelPurchases):
             if missing:
                 raise RuntimeError("部分章节未能读取，已停止导出：" + "、".join(missing))
 
-            if len(group) > 1:
-                sections = []
-                previous_volume = ""
-                titles = {volume.id: volume.title for volume in group}
-                for ref, chapter in zip(refs, chapters):
-                    if ref.volume_id != previous_volume:
-                        sections.append(NovelChapter(title=titles[ref.volume_id], is_volume=True))
-                        previous_volume = ref.volume_id
-                    sections.append(chapter)
-                chapters = sections
-
-            volume = group[0] if len(group) == 1 else None
-            title = metadata["title"]
-            identifier = ""
-            if volume is not None and len(volumes) > 1:
-                title = f"{title} - {volume.title}"
-                identifier = f"{url}#volume-{volume.id}"
-                if sum(item.title.casefold() == volume.title.casefold() for item in volumes) > 1:
-                    title = f"{title} ({volume.id})"
-            elif len(selected) != len(volumes):
-                identifier = f"{url}#volumes-" + "-".join(item.id for item in group)
             exported_volumes = {ref.volume_id for ref in refs}
             included = [item for item in group if item.id in exported_volumes]
             first_volume = included[0]
@@ -282,8 +266,8 @@ class LightNovelSource(LightNovelPurchases):
                 if not summary:
                     continue
                 if len(included) > 1:
-                    descriptions.append(item.title)
-                    intro_parts.append(f"<h2>{escape(item.title)}</h2>")
+                    descriptions.append(labels[item.id])
+                    intro_parts.append(f"<h2>{escape(labels[item.id])}</h2>")
                 descriptions.append("\n".join(summary))
                 intro_parts.extend(f"<p>{escape(line)}</p>" for line in summary if line.strip())
 
@@ -292,11 +276,10 @@ class LightNovelSource(LightNovelPurchases):
                 intro_parts.extend(f"<p>{escape(line)}</p>" for line in description.splitlines() if line.strip())
             else:
                 description = "\n\n".join(descriptions)
-            yield NovelBook(
-                **{**metadata, "title": title, "description": description, "intro_html": "\n".join(intro_parts)},
-                source_url=url, identifier=identifier,
-                cover=cover, assets=assets, chapters=chapters,
-            )
+            yield part.apply(NovelBook(
+                **{**metadata, "description": description, "intro_html": "\n".join(intro_parts)},
+                source_url=url, cover=cover, assets=assets, chapters=chapters,
+            ))
             del assets, chapters, cover, first_cover
             if split:
                 covers.clear()
@@ -325,8 +308,8 @@ class LightNovelSource(LightNovelPurchases):
             chapter_id=chapter.id, with_render_preview=0, with_reader_metadata=0,
         )
 
-    def _metadata(self, data: dict) -> tuple[dict, str]:
-        title = str(data.get("title") or "").strip()
+    def _metadata(self, data: dict, title_override: str = "") -> tuple[dict, str]:
+        title = export_title(str(data.get("title") or ""), title_override)
         if not title:
             raise RuntimeError("轻之国度的书籍详情缺少书名。")
         status = ""

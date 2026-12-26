@@ -4,65 +4,392 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>Kindle EPUB Fixer · 本地修复</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://esjzone.cc https://www.esjzone.cc https://esjzone.one https://www.esjzone.one https://masiro.me https://www.masiro.me https://masi.ro https://www.masi.ro https://www.lightnovel.fun https://lightnovel.fun https://i.meee.com.tw https://api.lightnovel.fun; img-src 'self' data: blob:; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Kindle EPUB Fixer · 修复与网页转制</title>
+  <meta name="description" content="批量修复 EPUB，将网络小说和本地网页转制成电子书，离线保存与预览。">
   <link rel="stylesheet" href="./style.css">
-  <meta name="theme-color" content="#13665b">
+  <meta name="theme-color" content="#f5f7fc">
   <meta name="app-version" content="__BUILD_ID__">
   <link rel="icon" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
-  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="manifest" crossorigin="use-credentials" href="./manifest.webmanifest">
   <script type="module" src="./app.js"></script>
   <script type="module" src="./offline.js"></script>
 </head>
 <body>
-  <main>
-    <header>
-      <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
-        <rect width="40" height="40" rx="11" fill="currentColor"/>
-        <path fill="#fff" d="M8 10q7-1 11 3v18q-4-4-11-3zm24 0q-7-1-11 3v18q4-4 11-3z"/>
-        <path fill="#eda970" d="M25 7h4v14l-2-2-2 2z"/>
-      </svg>
-      <strong>Kindle EPUB Fixer</strong>
-    </header>
-    <section aria-labelledby="title">
-      <div class="modes" aria-label="处理方式">
-        <button id="repair" aria-pressed="true">修复已有书籍</button>
-        <button id="compose" aria-pressed="false">本地制书</button>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 4.5V19Q8 17.5 12 21Q16 17.5 22 19V4.5Q16 3 12 6V21M5.5 9l3 .6M5.5 13l3 .6"/></symbol>
+      <symbol id="shelves" viewBox="0 0 24 24"><path d="M3 4h4v16H3zM8 4h4v16H8zM14 5l4-1 4 15-4 1zM3 8h9M3 16h9"/></symbol>
+      <symbol id="pen" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M16 5l3 3M9 12l9-9a2.12 2.12 0 0 1 3 3l-9 9-4 1z"/></symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+      <symbol id="folder" viewBox="0 0 24 24"><path d="M3 18V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v2M3 18l2.5-7H22l-2.7 8H4a1 1 0 0 1-1-1Z"/></symbol>
+      <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></symbol>
+    </defs>
+  </svg>
+  <header>
+    <div class="bar">
+      <div class="brand"><img src="./icon-192.png" width="38" height="38" alt="">Kindle EPUB Fixer</div>
+      <nav aria-label="处理方式">
+        <button id="repair" aria-pressed="true"><svg aria-hidden="true"><use href="#book"/></svg>书籍修复</button>
+        <button id="online" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>网页转制</button>
+        <button id="compose" aria-pressed="false"><svg aria-hidden="true"><use href="#pen"/></svg>本地制书</button>
+        <button id="shelf" aria-pressed="false"><svg aria-hidden="true"><use href="#shelves"/></svg>本地书架</button>
+      </nav>
+      <div class="tools">
+        <button id="help" aria-label="使用帮助">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.4 12 14m0 2.5v.2"/></svg>
+          <span>使用帮助</span>
+        </button>
+        <button id="theme" aria-label="切换深色模式">
+          <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></svg>
+          <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+        </button>
       </div>
+    </div>
+  </header>
+  <main>
+    <section id="editor" aria-labelledby="title">
       <h1 id="title">修复 EPUB</h1>
       <div id="existing">
-        <p>检查正文、图片和字体，生成适合 Kindle 阅读的副本。原书保持不变。</p>
-        <label class="picker">选择本机文件
-          <input id="file" type="file" accept=".epub,application/epub+zip">
-        </label>
+        <p class="intro">批量整理电子书，生成适合 Kindle 阅读的副本。</p>
+        <fieldset id="modes">
+          <legend class="sr">修复方式</legend>
+          <label><input type="radio" name="mode" id="full" checked>
+            <span>完整修复<small>修复排版、图片和字体</small></span>
+          </label>
+          <label><input type="radio" name="mode" id="container">
+            <span>仅修复容器<small>保留正文和样式</small></span>
+          </label>
+        </fieldset>
+        <input id="file" type="file" accept=".epub,application/epub+zip" multiple hidden>
+        <input id="more" type="file" accept=".epub,application/epub+zip" multiple hidden>
+        <div id="drop">
+          <div id="empty">
+            <img class="artwork" src="./library.svg" alt="" width="340" height="188">
+            <h2><span class="pointer">拖放 EPUB 文件到这里</span><span class="touch">选择 EPUB 电子书</span></h2>
+            <p>支持批量选择，每本最大 64 MiB</p>
+            <button class="primary" id="choose"><svg aria-hidden="true"><use href="#folder"/></svg>选择文件</button>
+          </div>
+          <div id="selection" hidden>
+            <div class="queue-tools">
+              <strong id="count"></strong>
+              <button id="add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>添加书籍</button>
+              <button id="clear">清空</button>
+            </div>
+            <ul id="books" aria-label="修复队列"></ul>
+            <template id="row">
+              <li>
+                <svg class="file-icon" aria-hidden="true"><use href="#book"/></svg>
+                <div class="book-info">
+                  <strong class="filename"></strong>
+                  <small class="size"></small>
+                  <details hidden><summary>查看详情</summary><div></div></details>
+                </div>
+                <span class="state"></span>
+                <button class="peek" hidden>预览</button>
+                <a class="save-book" hidden>下载</a>
+                <button class="remove" title="移除文件"><svg aria-hidden="true"><use href="#close"/></svg></button>
+              </li>
+            </template>
+          </div>
+        </div>
+        <progress id="progress" hidden aria-label="批量修复进度"></progress>
       </div>
       <fieldset id="draft" hidden>
-        <legend>将本地文字和图片整理成一本书</legend>
-        <label>书名<input id="book-title" maxlength="200" required></label>
-        <label>作者（可选）<input id="author" maxlength="200"></label>
-        <label>章节正文
-          <textarea id="chapters" rows="7" required placeholder="# 第一章&#10;第一段正文&#10;[[插图.png]]&#10;# 第二章&#10;下一段正文"></textarea>
-        </label>
-        <p>每章以 # 加空格和标题开始。每行一个段落，单独一行写 [[文件名]] 可插入图片。</p>
-        <label>封面（可选）<input type="file" id="cover" accept="image/png,image/jpeg"></label>
-        <label>插图（可多选）<input type="file" id="art" multiple accept="image/png,image/jpeg"></label>
+        <legend class="sr">制作 EPUB</legend>
+        <p class="intro">粘贴正文或导入 UTF-8 文本，按章节生成目录。</p>
+        <div class="save-tools">
+          <span id="draft-state" role="status">草稿仅在点击保存后写入本机</span>
+          <button id="new-draft">新建</button>
+          <button id="save-draft" class="outline" disabled>保存草稿</button>
+        </div>
+        <div class="pair">
+          <label>书名<input id="book-title" placeholder="填写书名" maxlength="200" required></label>
+          <label>作者 <small>选填</small><input id="author" maxlength="200" placeholder="填写作者"></label>
+        </div>
+        <div class="draft-tools">
+          <label for="chapters">章节正文</label>
+          <button id="example">填入示例</button>
+          <button id="import"><svg aria-hidden="true"><use href="#folder"/></svg>导入 TXT</button>
+          <input id="txt" type="file" accept=".txt,text/plain" hidden>
+        </div>
+        <textarea id="chapters" rows="6" required placeholder="# 第一章&#10;第一段正文&#10;[[插图.png]]&#10;# 第二章&#10;下一段正文" aria-describedby="syntax"></textarea>
+        <p id="syntax">用「# 空格 章节名」分章，每行一段。插图另起一行写 [[文件名]]。</p>
+        <label class="volume-toggle"><input id="volume-syntax" type="checkbox">识别卷标题（## 卷名，### 子卷名，单独一行 ## 返回顶层）</label>
+        <div class="chapter-tools">
+          <small id="chapter-count">0 章 · 0 字</small>
+          <button id="preview-draft" disabled>预览章节</button>
+        </div>
+        <div class="pair">
+          <div>
+            <div class="attachment">
+              <label for="cover">封面 <small>选填</small></label>
+              <button id="remove-cover" hidden>移除封面</button>
+            </div>
+            <input type="file" id="cover" accept="image/png,image/jpeg">
+          </div>
+          <div>
+            <div class="attachment">
+              <label for="art">插图 <small>可多选</small></label>
+              <button id="remove-art" hidden>清空插图</button>
+            </div>
+            <input type="file" id="art" multiple accept="image/png,image/jpeg">
+          </div>
+        </div>
       </fieldset>
-      <div class="actions">
-        <button id="run" disabled>开始修复</button>
-        <button id="cancel" hidden>取消处理</button>
-        <a id="download" hidden>下载修复后的 EPUB</a>
-      </div>
-      <div role="status" aria-live="polite">
-        <p id="status">选择一本 EPUB 开始。</p>
+      <div class="result" role="status" aria-live="polite">
+        <p id="status" data-state="idle"></p>
         <p id="details"></p>
       </div>
+      <div class="actions">
+        <button id="run" class="primary" hidden disabled>开始修复</button>
+        <button id="cancel" class="outline" hidden>取消处理</button>
+        <a id="download" class="primary" hidden><svg aria-hidden="true"><use href="#save"/></svg>下载 EPUB</a>
+        <a id="zip" class="primary" hidden><svg aria-hidden="true"><use href="#save"/></svg><span>打包下载 ZIP</span></a>
+        <button id="preview-result" class="outline" hidden>预览成书</button>
+        <button id="keep" class="outline" hidden>存入书架</button>
+        <button id="again" class="outline" hidden>修复下一本</button>
+      </div>
+      <p id="save-feedback" role="status"></p>
+      <p class="privacy">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5Q8 5 4 5.5v6Q4 18 12 22q8-4 8-10.5v-6Q16 5 12 2.5Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+        文件仅在此设备处理，不会上传或修改原书
+      </p>
+      <noscript>请启用 JavaScript 后重新打开。</noscript>
     </section>
-    <footer>
-      <p>文件只在此设备处理。首次使用需加载约 18 MB 的引擎。请保持页面在前台。手机建议先试小书，大书和漫画建议用桌面或 Android 客户端。</p>
-      <button id="prepare" disabled>准备离线使用</button>
-      <p id="offline" role="status">可提前下载引擎，断网后仍能使用。</p>
-    </footer>
+    <section id="web" aria-labelledby="web-title" hidden>
+      <h1 id="web-title">网页转制</h1>
+      <p class="intro">从轻之国度、ESJZone 或真白萌选取章节，在本机制作 EPUB。</p>
+      <div id="source-tabs" class="transfer-tabs" role="group" aria-label="网页来源">
+        <button data-source="url" aria-pressed="true">书源网址</button>
+        <button data-source="files" aria-pressed="false">本地网页</button>
+        <button data-source="paste" aria-pressed="false">粘贴正文</button>
+      </div>
+      <fieldset id="web-input">
+        <legend class="sr">选择要转制的网页</legend>
+        <div id="web-url">
+          <div class="web-line">
+            <label for="source-url">作品或章节网址</label>
+            <small id="source-site">自动识别书源</small>
+          </div>
+          <input type="url" id="source-url" placeholder="粘贴作品详情页或章节链接" autocomplete="off" spellcheck="false">
+          <div class="web-line source-hint">
+            <small id="source-session">浏览器直接读取，不携带登录信息</small>
+            <button id="read-catalog" class="primary">读取目录</button>
+          </div>
+          <label id="prefer-tabs" hidden><input type="checkbox" id="use-tabs">优先读取已打开的 ESJZone、真白萌页面</label>
+          <details id="helper-guide">
+            <summary>跨域受限或需要登录？</summary>
+            <p>可直接导入已保存的章节网页，或在桌面 Chrome、Edge 中使用可选的书源助手。</p>
+            <ol>
+              <li>下载并解压助手，在浏览器的扩展管理页启用开发者模式，加载已解压的文件夹。</li>
+              <li>在原站登录，回到本页点击浏览器工具栏中的书源助手图标，再读取目录。</li>
+            </ol>
+            <p>助手仅连接当前应用页面、三个书源及其图片域名，读取时可使用浏览器已有登录状态。刷新本页即断开。部分内容仍需在原站查看，助手不会购买或解锁章节。</p>
+            <p>若 ESJZone 或真白萌需要在浏览器中加载内容，先在同一浏览器打开作品或章节，勾选“优先读取已打开的页面”。助手只从对应的书籍或章节页提取，找不到可用页面时再向原站请求。</p>
+            <button id="get-helper" class="outline"><svg aria-hidden="true"><use href="#save"/></svg>下载书源助手 ZIP</button>
+          </details>
+        </div>
+        <div id="web-files" hidden>
+          <label>章节网页和图片<input id="web-files-input" type="file" accept=".html,.htm,.xhtml,.png,.jpg,.jpeg" multiple></label>
+          <p>选取已保存的章节 HTML，可同时选择对应的 PNG、JPEG 插图。按文件名自然排序，离线读取。</p>
+          <button id="scan-pages" class="primary">提取章节</button>
+        </div>
+        <div id="web-paste" hidden>
+          <label>正文或 HTML<textarea id="web-raw" rows="6" placeholder="粘贴可阅读的正文或网页源码。纯文本可用 # 第一章 分章。"></textarea></label>
+          <button id="scan-paste" class="primary">提取正文</button>
+        </div>
+      </fieldset>
+      <fieldset id="web-catalog" hidden>
+        <legend class="sr">作品信息与章节</legend>
+        <p id="web-evidence" hidden></p>
+        <div class="pair">
+          <label>书名<input id="web-name" maxlength="200" placeholder="填写书名"></label>
+          <label>作者 <small>选填</small><input id="web-author" maxlength="200" placeholder="填写作者"></label>
+        </div>
+        <div id="web-volumes" hidden>
+          <label class="chapter-picker">选择卷
+            <select id="volume-list"></select>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </label>
+          <div id="volume-names"></div>
+          <label id="web-mode" hidden><input type="checkbox" id="web-split">按卷独立导出，可打包下载 ZIP</label>
+          <small id="volume-hint" role="status"></small>
+        </div>
+        <div class="web-line chapter-select">
+          <label><input type="checkbox" id="select-chapters">全选</label>
+          <div class="web-range">
+            <input id="web-from" type="number" min="1" inputmode="numeric" aria-label="起始章">
+            <span>至</span>
+            <input id="web-to" type="number" min="1" inputmode="numeric" aria-label="结束章">
+            <button id="set-range">选取范围</button>
+          </div>
+        </div>
+        <ol id="web-list" class="transfer-list" aria-label="选择章节"></ol>
+        <div class="web-line">
+          <small id="web-count"></small>
+          <label><input type="checkbox" id="web-images" checked>包含封面和插图</label>
+        </div>
+        <div class="actions">
+          <button id="web-prepare" class="primary">提取所选章节</button>
+          <button id="web-reset" class="outline">清空目录</button>
+        </div>
+      </fieldset>
+      <progress id="web-progress" aria-label="转制进度" hidden></progress>
+      <p id="web-status" role="status"></p>
+      <ul id="web-issues" hidden></ul>
+      <div class="actions">
+        <button id="web-stop" class="outline" hidden>停止读取</button>
+        <button id="web-preview" class="outline" hidden>预览章节</button>
+        <button id="web-edit" class="outline" hidden>编辑草稿</button>
+        <button id="web-create" class="primary" hidden>生成 EPUB</button>
+      </div>
+      <section id="web-results" hidden>
+        <h2>分卷成书</h2>
+        <ul id="web-books" class="transfer-list"></ul>
+        <div class="actions">
+          <a class="primary" id="web-zip" hidden>打包下载 ZIP</a>
+          <button id="web-keep" class="outline">存入书架</button>
+        </div>
+      </section>
+      <p class="privacy">请仅转制有权保存的内容。网页和图片由浏览器读取，不上传到本站。</p>
+    </section>
+    <section id="library" aria-labelledby="library-title" hidden>
+      <div class="library-head">
+        <h1 id="library-title">本地书架</h1>
+        <small id="usage"></small>
+        <button id="backup" class="outline" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 1.6 7M3 4v6h6M12 7v5l3 2"/></svg>
+          备份与恢复
+        </button>
+      </div>
+      <p class="intro">书籍和草稿只保存在当前浏览器。更换设备或清除站点数据前，请先备份。</p>
+      <div class="library-tools">
+        <div id="filters" role="group" aria-label="内容类型">
+          <button data-kind="all" aria-pressed="true">全部</button>
+          <button data-kind="book" aria-pressed="false">电子书</button>
+          <button data-kind="draft" aria-pressed="false">草稿</button>
+        </div>
+        <label class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input id="find" type="search" aria-label="搜索书架" placeholder="书名、作者或文件名">
+        </label>
+      </div>
+      <p id="library-message" role="status"></p>
+      <ul id="items" aria-label="书架内容"></ul>
+      <div id="no-items" hidden>
+        <img class="artwork" src="./library.svg" width="340" height="188" alt="">
+        <h2>书架还是空的</h2>
+        <p>修复或制书后点击「存入书架」，也可以保存未完成的草稿。</p>
+        <button class="primary" id="start-book">开始制书</button>
+      </div>
+      <template id="item">
+        <li>
+          <div class="book-cover"><svg aria-hidden="true"><use href="#book"/></svg></div>
+          <div class="book-info">
+            <strong class="item-name"></strong>
+            <small class="item-origin"></small>
+            <small class="item-date"></small>
+            <details hidden><summary>查看详情</summary><div></div></details>
+          </div>
+          <div class="entry-tools">
+            <button class="read-item">预览</button>
+            <button class="open-item outline">下载</button>
+            <button class="delete-item" title="删除"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1.2 15h11.6L19 6M10 10v7m4-7v7"/></svg></button>
+          </div>
+        </li>
+      </template>
+    </section>
+    <aside aria-labelledby="offline-title">
+      <div class="cloud">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a5 5 0 0 1-.5-9.9 6.5 6.5 0 0 1 12.6 1.4 4.25 4.25 0 0 1 .4 8.5M12 11v10m-3.5-3.5L12 21l3.5-3.5"/></svg>
+      </div>
+      <div class="offline-copy">
+        <h2 id="offline-title">离线使用</h2>
+        <p id="offline" role="status">提前下载约 18 MB 的引擎，断网后也能修复和制书。</p>
+      </div>
+      <button class="outline" id="prepare" disabled>准备离线使用</button>
+      <button class="primary" id="install" hidden>安装应用</button>
+    </aside>
   </main>
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <div class="dialog-heading">
+      <h2 id="help-title">使用帮助</h2>
+      <button id="dismiss" aria-label="关闭帮助" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <h3>如何修复书籍？</h3>
+    <p>完整修复会处理正文、图片和字体。仅修复容器会整理压缩包，将 mimetype 放到首项并取消压缩，清理重复条目和 macOS 元数据，不改写正文、样式和图片。</p>
+    <h3>如何批量下载？</h3>
+    <p>多选或拖入书籍后点击「开始修复」。任务逐本进行，取消后可保留已完成的副本并继续。点击每行的「下载」，或打包下载所有已生成的 EPUB。失败项不会打包，标记「待检查」的书请先核对章节和插图。发送到 Kindle 前请先解压 ZIP。</p>
+    <h3>如何制作电子书？</h3>
+    <p>在「本地制书」中填写书名，粘贴正文或导入 UTF-8 TXT。用「# 第一章」这样的标题分章。纯文本最多 2 MiB、1,000 章，封面和插图支持 PNG 或 JPEG，合计最多 32 MiB，插图最多 100 张。</p>
+    <h3>如何转制网页小说？</h3>
+    <p>粘贴轻之国度、ESJZone 或真白萌的详情页地址。读取目录后选择卷或章节范围，提取并核对缺章、缺图提示。可直接生成 EPUB，也可进入本地制书修改、补图和保存草稿。若浏览器不允许直连，请使用书源助手或导入已保存的章节网页。</p>
+    <h3>如何安装和离线使用？</h3>
+    <p>先点击「准备离线使用」。显示离线就绪后，在浏览器菜单中安装应用，或在 Safari 的分享菜单中选择「添加到主屏幕」。从主屏幕打开后请再确认离线状态。</p>
+    <h3>文件会保存在哪里？</h3>
+    <p>点击「存入书架」或「保存草稿」后，内容会留在当前设备的浏览器里。共用浏览器的其他人也可能看到。草稿包含封面和插图，修改后需再次保存。清除站点数据会移除书架，请下载重要文件。</p>
+    <h3>预览能检查什么？</h3>
+    <p>草稿预览可检查分章和图片位置。成书预览按阅读顺序抽取文字与内嵌图片，忽略脚本、外部资源和原书样式。实际排版请在阅读器中核对。</p>
+    <h3>如何迁移书架？</h3>
+    <p>在「本地书架」打开「备份与恢复」，勾选要迁移的书籍和草稿并导出备份。将 ZIP 原样复制到新设备，在「恢复备份」中选择文件，核对清单后确认。普通 EPUB 合集不能用于恢复书架。</p>
+  </dialog>
+  <dialog id="transfer" aria-labelledby="transfer-title">
+    <div class="dialog-heading">
+      <h2 id="transfer-title">备份与恢复</h2>
+      <button id="close-transfer" aria-label="关闭备份与恢复" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <div class="transfer-tabs" role="group" aria-label="备份操作">
+      <button id="export-tab" aria-pressed="true">导出备份</button>
+      <button id="restore-tab" aria-pressed="false">恢复备份</button>
+    </div>
+    <div id="export-panel">
+      <p>备份包含所选 EPUB、草稿正文、封面和插图。ZIP 未加密，请妥善保管。</p>
+      <div id="pick-tools">
+        <label><input type="checkbox" id="pick-all">全选</label>
+        <button id="pick-books">仅选电子书</button>
+        <button id="pick-drafts">仅选草稿</button>
+      </div>
+      <ul id="choices" class="transfer-list" aria-label="选择备份内容"></ul>
+      <small id="chosen" role="status"></small>
+      <div class="actions">
+        <button id="export-backup" class="primary">导出备份 ZIP</button>
+        <button id="export-books" class="outline">仅打包 EPUB</button>
+      </div>
+    </div>
+    <div id="restore-panel" hidden>
+      <p>选择本应用导出的原始备份 ZIP。恢复时跳过相同版本，冲突的草稿会另存为副本，现有内容不会被覆盖。</p>
+      <input type="file" id="backup-file" accept=".zip,application/zip" hidden>
+      <button id="choose-backup" class="outline"><svg aria-hidden="true"><use href="#folder"/></svg>选择备份 ZIP</button>
+      <div id="plan" hidden>
+        <ul id="restore-items" class="transfer-list" aria-label="核对恢复内容"></ul>
+        <small id="restore-summary"></small>
+        <div class="actions"><button id="apply-backup" class="primary">确认恢复</button></div>
+      </div>
+    </div>
+    <p id="transfer-status" role="status"></p>
+    <progress id="transfer-progress" hidden aria-label="备份进度"></progress>
+  </dialog>
+  <dialog id="reader" aria-labelledby="reading-title">
+    <div class="dialog-heading">
+      <h2 id="reading-title"></h2>
+      <button id="close-reader" aria-label="关闭预览" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <div class="reader-bar">
+      <label class="chapter-picker">
+        <select id="page-list" aria-label="选择章节"></select>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </label>
+      <button id="smaller" aria-label="缩小字号">A−</button>
+      <button id="larger" aria-label="放大字号">A+</button>
+    </div>
+    <article id="page-body" tabindex="0" aria-label="章节内容"></article>
+    <div class="reader-bar">
+      <button id="previous" class="outline">上一章</button>
+      <small id="position" role="status"></small>
+      <button id="next" class="outline">下一章</button>
+    </div>
+  </dialog>
 </body>
 </html>

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from collections.abc import Callable
+from hashlib import sha256
+from urllib.parse import parse_qs, urlsplit
 
 import lxml.etree as etree
 
+from ...novel_catalog import Folder
 from ..content import _inner_html, _text
 from .models import MasiroBookInfo, MasiroChapterRef, MasiroPaymentInfo
 
@@ -110,26 +114,46 @@ def parse_chapters(
     doc: etree._Element,
     resolve_url: Callable[[str], str],
 ) -> list[MasiroChapterRef]:
-    chapters: list[MasiroChapterRef] = []
-    seen_urls: set[str] = set()
-    links = doc.xpath("//ul[contains(concat(' ', normalize-space(@class), ' '), ' episode-ul ')]/a[contains(@href, 'novelReading?cid=')]")
-    for link in links:
-        href = link.get("href") or ""
-        url = resolve_url(href)
-        if not url or url in seen_urls:
-            continue
-        title = _first_text(link, ".//*[contains(concat(' ', normalize-space(@class), ' '), ' episode-box ')]/span[1]")
-        if not title:
-            title = _first_text(link, ".//li[1]")
-        if not title:
-            continue
-        cost = _cost_value(_first_text(link, ".//*[contains(concat(' ', normalize-space(@class), ' '), ' episode-box ')]/small[1]"))
-        seen_urls.add(url)
-        chapters.append(MasiroChapterRef(title=title, url=url, cost=cost))
-    if chapters:
-        return chapters
-
-    return _parse_chapter_json(doc, resolve_url)
+    embedded = _parse_chapter_json(doc, resolve_url)
+    by_id = {ref.id: ref for ref in embedded}
+    chapters = []
+    seen_ids = set()
+    lists = doc.xpath("//ul[contains(concat(' ', normalize-space(@class), ' '), ' episode-ul ')]")
+    headings = defaultdict(int)
+    for group in lists:
+        title = _text(group.get("data-title") or group.get("data-volume-title"))
+        sibling = group.getprevious()
+        if not title and sibling is not None:
+            classes = set(sibling.get("class", "").split())
+            if classes.intersection({"episode-title", "episode-h", "volume-title", "chapter-title", "folder-title"}):
+                title = _text(sibling.text_content())
+        folders = ()
+        if title:
+            headings[title] += 1
+            digest = sha256(f"{title}/{headings[title]}".encode()).hexdigest()[:16]
+            folders = (Folder(f"html-{digest}", title, basis="章节列表标题"),)
+        for link in group.xpath(".//a[contains(@href, 'novelReading?cid=')]"):
+            url = resolve_url(link.get("href") or "")
+            key = parse_qs(urlsplit(url).query).get("cid", [""])[0]
+            if not key.isdecimal() or key in seen_ids:
+                continue
+            box = ".//*[contains(concat(' ', normalize-space(@class), ' '), ' episode-box ')]"
+            title = _first_text(link, box + "/span[1]") or _first_text(link, ".//li[1]")
+            if not title:
+                continue
+            seen_ids.add(key)
+            # The visible page reflects the current account's access. JSON supplies hierarchy only.
+            cost = _cost_value(_first_text(link, box + "/small[1]"))
+            ref = by_id.get(key)
+            path = ref.folders if ref and ref.folders else folders
+            volume_id = path[-1].id if path else ""
+            conflict = ref.conflict if ref else ""
+            if ref and ref.folders and folders and folders[-1].title != ref.folders[-1].title:
+                conflict = "页面与目录卷名不同，按章节 ID 对应的文件夹分卷"
+            chapters.append(MasiroChapterRef(title, url, cost, id=key, volume_id=volume_id,
+                                             parent_id=ref.parent_id if ref else volume_id,
+                                             folders=path, conflict=conflict))
+    return chapters or embedded
 
 
 def _parse_chapter_json(
@@ -141,42 +165,54 @@ def _parse_chapter_json(
     if not isinstance(entries, list):
         return []
 
-    folder_ids = [folder.get("id") for folder in folders if isinstance(folder, dict)] if isinstance(folders, list) else []
-    ordered_entries: list[dict] = []
-    seen_entry_ids: set[object] = set()
-    for folder_id in folder_ids:
-        for entry in entries:
-            if not isinstance(entry, dict) or entry.get("parent_id") != folder_id:
-                continue
-            entry_id = entry.get("id")
-            if entry_id in seen_entry_ids:
-                continue
-            seen_entry_ids.add(entry_id)
-            ordered_entries.append(entry)
+    def source_id(value):
+        return str(value).strip() if type(value) in (int, str) else ""
+
+    index = {}
+    ambiguous = set()
+    for raw in folders if isinstance(folders, list) else ():
+        if not isinstance(raw, dict) or not (key := source_id(raw.get("id"))):
+            continue
+        if not re.fullmatch(r"[\w.-]{1,128}", key) or key == "_ungrouped":
+            continue
+        parent = source_id(raw.get("parent_id"))
+        folder = Folder(key, _text(raw.get("title") or raw.get("name")), parent, "真白萌目录文件夹")
+        if key in index and index[key] != folder:
+            ambiguous.add(key)
+        index[key] = folder
+
+    def resolve_path(parent):
+        parents, seen = [], set()
+        while parent and (parent != "0" or parent in index):
+            if parent in seen or parent in ambiguous or len(seen) >= 32:
+                return (), "卷目录存在循环、重复或过深的层级，相关章节已平铺"
+            seen.add(parent)
+            folder = index.get(parent)
+            if not folder or not folder.title:
+                return tuple(reversed(parents)), "部分父卷缺失或没有名称，仅保留可确认的层级"
+            parents.append(folder)
+            parent = folder.parent_id
+        return tuple(reversed(parents)), ""
+
+    paths = {key: resolve_path(key) for key in index}
+    ordered = defaultdict(list)
+    seen_ids = set()
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        entry_id = entry.get("id")
-        if entry_id in seen_entry_ids:
-            continue
-        seen_entry_ids.add(entry_id)
-        ordered_entries.append(entry)
-
-    chapters: list[MasiroChapterRef] = []
-    for entry in ordered_entries:
-        chapter_id = entry.get("id")
+        chapter_id = source_id(entry.get("id"))
         title = _text(entry.get("title"))
-        if chapter_id is None or not title:
+        if not chapter_id.isdecimal() or chapter_id in seen_ids or not title:
             continue
-        cost = _cost_value(entry.get("cost"))
-        chapters.append(
-            MasiroChapterRef(
-                title=title,
-                url=resolve_url(f"/admin/novelReading?cid={chapter_id}"),
-                cost=cost,
-            )
-        )
-    return chapters
+        seen_ids.add(chapter_id)
+        parent = source_id(entry.get("parent_id"))
+        path, conflict = paths[parent] if parent in paths else resolve_path(parent)
+        ordered[parent if parent in index else ""].append(MasiroChapterRef(
+            title, resolve_url(f"/admin/novelReading?cid={chapter_id}"), _cost_value(entry.get("cost")),
+            id=chapter_id, parent_id=parent, volume_id=path[-1].id if path else "",
+            folders=path, conflict=conflict,
+        ))
+    return [ref for key in (*index, "") for ref in ordered.get(key, ())]
 
 
 def _read_json_script(doc: etree._Element, script_id: str):

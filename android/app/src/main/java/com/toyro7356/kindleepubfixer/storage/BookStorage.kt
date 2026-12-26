@@ -28,9 +28,10 @@ const val MAX_BOOK = 2L shl 30
 private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
 private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-fun safeLabel(name: String, fallback: String = "未命名"): String {
+fun safeLabel(name: String, fallback: String = "未命名", generated: Boolean = false): String {
     val cleaned = name.replace(Regex("""[\p{Cntrl}\\/:*?"<>|\u202A-\u202E\u2066-\u2069]"""), "_")
         .trim().trim('.').trim().ifBlank { fallback }
+    if (generated && cleaned.toByteArray().size <= 250) return cleaned
     return cleaned.take(72).trimEnd { it.isHighSurrogate() }
 }
 
@@ -213,7 +214,7 @@ class BookStorage(private val context: Context) {
         require(staged.isFile && staged.length() > 0) { "未能生成 EPUB" }
         val folder = shelf.resolve(UUID.randomUUID().toString())
         check(folder.mkdirs()) { "无法写入书架" }
-        val file = folder.resolve(safeLabel(label.substringBeforeLast('.')) + ".epub")
+        val file = folder.resolve(safeLabel(label.substringBeforeLast('.'), generated = staged.name == label) + ".epub")
         val book = Book(file, staged.length(), System.currentTimeMillis(), source, logs)
         try {
             metadata(book)

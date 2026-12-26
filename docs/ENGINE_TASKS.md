@@ -17,6 +17,12 @@ conversion = ConversionRequest(source, NovelBuildOptions("https://www.esjzone.cc
 
 进度 `phase` 使用 `start`、`log`、`output` 和 `finish`。每个完成的文件触发一次 `output`。取消回调返回真后，保留已经完成的文件，清理未写完的文件。取消不能撤回先前已确认的站点操作。
 
+完整修复将 `[识别]` 日志同步到 `TaskResult.recognition` 字符串列表。版式、书写方向和语言的依据与冲突只作提示，任务状态仍由实际产物、缺章和校验结果决定。
+
+网页书源用 `NovelCatalog.preview()` 提供 `original_title`、`suggested_title`、`title`、`volumes`、`chapters` 和目录级 `conflicts`。书名和各卷的 `recognition` 包含 `confidence`（`high`、`medium` 或 `low`）、`basis`、`conflicts` 和 `summary`。轻之国度可先返回卷列表，再按需加载章节。
+
+每卷的 `id` 用于选择，`parent_id` 和 `ancestors` 描述上级目录。界面用 `export_label` 作为可编辑建议，`resolved_label` 展示全选时的去重结果。实际生成由 `NovelCatalog.plan()` 按本次选择、改名和章节范围重新计算。遇到失效卷 ID 时重新加载目录，避免误选其他卷。
+
 | 状态 | 含义 |
 | --- | --- |
 | `success` | 文件完成，没有关键校验错误或缺章。可有兼容性提示和按规则跳过的章节 |
@@ -27,7 +33,7 @@ conversion = ConversionRequest(source, NovelBuildOptions("https://www.esjzone.cc
 结果使用 `dataclasses.asdict` 转换。下例使用占位文件名，真实路径由调用方映射。传给界面的消息须移除私密信息。
 
 ```json
-{"status":"partial","outputs":["part-1.epub"],"warnings":[],"errors":[],"missing_chapters":["第二章"],"skipped_chapters":["收费附录"]}
+{"status":"partial","outputs":["part-1.epub"],"warnings":[],"errors":[],"recognition":[],"missing_chapters":["第二章"],"skipped_chapters":["收费附录"]}
 ```
 
 `warnings` 记录可保留的兼容性问题，`errors` 含校验异常和关键资源缺失。`missing_chapters` 仅含应取得却未取得的章节，`skipped_chapters` 记录按授权策略跳过的章节。
