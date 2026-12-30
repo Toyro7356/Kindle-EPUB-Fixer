@@ -49,6 +49,8 @@ def _read_optional_text(path: str | None) -> str:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Kindle EPUB Fixer backend")
     parser.add_argument("--input", help="Input EPUB path")
+    parser.add_argument("--direction-mode", choices=("auto", "preserve", "horizontal"), default="auto",
+                        help="Novel writing direction: detect, preserve, or prefer compatible horizontal text")
     parser.add_argument("--output", help="Output EPUB path or output directory")
     parser.add_argument("--output-dir", help="Output directory")
     parser.add_argument("--version", action="store_true", help="Print backend version event")
@@ -316,7 +318,7 @@ def _dispatch() -> None:
     try:
         _emit("progress", status="分析中", progress=8)
 
-        _run_request(RepairRequest(str(input_path), output_target))
+        _run_request(RepairRequest(str(input_path), output_target, direction_mode=args.direction_mode))
     except Exception as exc:
         _emit("error", message=str(exc))
         sys.exit(1)

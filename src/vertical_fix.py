@@ -24,7 +24,9 @@ def fix_vertical_writing_mode(opf_path: str, profile: BookProfile | None = None)
     changed = 0
     if metadata is not None:
         for meta in metadata.findall(f"{{{NS_OPF}}}meta"):
-            if vertical_meta(meta):
+            if vertical_meta(meta) or (profile.kindle_rtl_hint
+                                      and meta.get("name", "").lower().strip() == "primary-writing-mode"
+                                      and meta.get("content", "").lower().strip() == "horizontal-rl"):
                 metadata.remove(meta)
                 changed += 1
         if changed:

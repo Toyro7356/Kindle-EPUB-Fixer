@@ -2,11 +2,12 @@ import os
 import posixpath
 import re
 from pathlib import Path
-from typing import Dict, Set
+from typing import Dict
 from urllib.parse import quote, unquote
 import lxml.etree as etree
 from .constants import NS_OPF, NS_XHTML
 from .epub_io import opf_dir
+from .resource_fix import CSS_URL_OR_LITERAL
 from .text_io import read_text_file, write_text_file
 from .utils import write_xhtml_doc
 from .font_scan import (
@@ -26,13 +27,11 @@ def _quote_asset_ref(path: str) -> str:
     return "/".join(quote(segment, safe="-._~") for segment in path.split("/"))
 
 
-def _reference_variants(path: str) -> Set[str]:
-    quoted = _quote_asset_ref(path)
-    variants = {path, quoted}
-    if not path.startswith("."):
-        variants.add(f"./{path}")
-        variants.add(f"./{quoted}")
-    return variants
+_FONT_TOKEN = re.compile(
+    "(?:" + CSS_URL_OR_LITERAL.pattern + ")"
+    r"""(?:\s*format\(\s*["']?(?P<hint>woff2?|truetype|opentype|ttf|otf)["']?\s*\))?""",
+    re.I | re.S,
+)
 
 
 def _font_media_type(path: Path) -> str:
@@ -145,26 +144,39 @@ def _ensure_font_stylesheet(
     return stylesheet_path
 
 
+def _renamed_ref(url, owner_dir, renamed):
+    raw = re.split(r"[?#]", url, maxsplit=1)[0]
+    local = unquote(raw)
+    if not local or local.startswith("/") or ":" in local or "\\" in local:
+        return None
+    target = posixpath.normpath(posixpath.join(owner_dir, local))
+    new_rel = renamed.get(target)
+    if new_rel:
+        ref = _quote_asset_ref(posixpath.relpath(new_rel, owner_dir))
+        return ref + url[len(raw):], new_rel
+    return None
+
+
 def _rewrite_asset_paths_in_text(content: str, owner_path: Path, base_dir: Path, renamed: Dict[str, str]) -> str:
     owner_rel = _relative_to_base(owner_path, base_dir)
     owner_dir = posixpath.dirname(owner_rel) or "."
-    updated = content
 
-    for old_rel, new_rel in renamed.items():
-        old_ref = posixpath.relpath(old_rel, owner_dir)
-        new_ref = posixpath.relpath(new_rel, owner_dir)
-        for old_variant in _reference_variants(old_ref):
+    def replace(match):
+        if not match["url"]:
+            return match[0]
+        updated = _renamed_ref(match["url"], owner_dir, renamed)
+        if not updated:
+            return match[0]
+        ref, new_rel = updated
+        start, end = match.span("url")
+        result = content[match.start():start] + ref
+        if match["hint"]:
             hint = "opentype" if new_rel.lower().endswith(".otf") else "truetype"
-            updated = re.sub(
-                re.escape(old_variant) + r'''(["']?\s*\)\s*format\(\s*["']?)woff2?(?=["']?\s*\))''',
-                lambda match: _quote_asset_ref(new_ref) + match.group(1) + hint,
-                updated,
-                flags=re.IGNORECASE,
-            )
-            pattern = re.compile(re.escape(old_variant) + r'(?=["\'\s)\]#]|$)')
-            updated = pattern.sub(_quote_asset_ref(new_ref), updated)
+            result += content[end:match.start("hint")] + hint
+            end = match.end("hint")
+        return result + content[end:match.end()]
 
-    return updated
+    return _FONT_TOKEN.sub(replace, content)
 
 
 def _rewrite_asset_paths_in_xhtml(xhtml_path: Path, base_dir: Path, renamed: Dict[str, str]) -> bool:
@@ -175,7 +187,16 @@ def _rewrite_asset_paths_in_xhtml(xhtml_path: Path, base_dir: Path, renamed: Dic
 
     changed = False
 
-    for style_elem in doc.findall(f".//{{{NS_XHTML}}}style"):
+    owner_dir = posixpath.dirname(_relative_to_base(xhtml_path, base_dir)) or "."
+    for link in doc.findall(f".//{{{NS_XHTML}}}link[@href]"):
+        updated = _renamed_ref(link.get("href"), owner_dir, renamed)
+        if updated:
+            link.set("href", updated[0])
+            if link.get("type"):
+                link.set("type", _font_media_type(Path(updated[1])))
+            changed = True
+
+    for style_elem in doc.findall(".//{*}style"):
         text = style_elem.text or ""
         updated = _rewrite_asset_paths_in_text(text, xhtml_path, base_dir, renamed)
         if updated != text:

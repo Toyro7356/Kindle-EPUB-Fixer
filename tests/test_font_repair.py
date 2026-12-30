@@ -18,6 +18,7 @@ from lxml import etree
 
 from src.core import process_epub
 from src.font_handler import ImportedFontSpec, resolve_missing_font_plan
+from src.font_manifest import _rewrite_asset_paths_in_text
 from src.novel_epub import EpubConversionOptions, KindleNovelEpubConverter
 from src.novel_source import NovelAsset, NovelBook, NovelChapter
 from src.sources.esjzone import EsjzoneClient
@@ -153,6 +154,38 @@ class FontRepairTests(unittest.TestCase):
                                       imported_fonts={"Sample": str(self.font)})
                 self.assertTrue(Path(output).exists())
             collect.assert_not_called()
+
+    def test_mislabeled_sfnt_preserves_bytes_and_updates_opf_and_embedded_css(self):
+        for original, suffix, hint, blob in (("ttf", "otf", "opentype", cff_font()),
+                                              ("otf", "ttf", "truetype", self.font.read_bytes())):
+            with self.subTest(original=original):
+                folder = self.root / original
+                folder.mkdir()
+                asset = NovelAsset("packed", "sample." + original, blob, "font/" + original, kind="font")
+                wrong = "truetype" if original == "ttf" else "opentype"
+                css = ('p{font-family:Sample} @font-face{font-family:Sample;'
+                       'src:url("asset:packed") format("' + wrong + '")}')
+                src = make_book(folder, css, [asset])
+                errors = []
+                out = process_epub(src, str(folder / "out.epub"), self.logs.append, on_validation=errors.extend)
+                self.assertFalse(errors)
+                with ZipFile(out) as z:
+                    self.assertNotIn("OEBPS/Fonts/sample." + original, z.namelist())
+                    self.assertEqual(z.read("OEBPS/Fonts/sample." + suffix), blob)
+                    opf = etree.fromstring(z.read("OEBPS/content.opf"))
+                    item = opf.find(f'.//{{*}}item[@href="Fonts/sample.{suffix}"]')
+                    self.assertEqual(item.get("media-type"), "font/" + suffix)
+                    page = z.read(next(n for n in z.namelist() if n.startswith("OEBPS/Text/chapter-"))).decode()
+                    self.assertIn(f'../Fonts/sample.{suffix}") format("{hint}")', page)
+
+    def test_font_rename_resolves_local_urls_only(self):
+        css = self.root / "Styles/font.css"
+        prefix = ('/* url(../Fonts/a%20b.ttf) */ .a{content:"url(../Fonts/a%20b.ttf)"}'
+                  '@font-face{src:url(https://example.org/Fonts/a%20b.ttf),url(../Other/a%20b.ttf),')
+        before = prefix + "url('../Fonts/a%20b.ttf?v=1#id') format('truetype')}"
+        after = prefix + "url('../Fonts/a%20b_2.otf?v=1#id') format('opentype')}"
+        self.assertEqual(_rewrite_asset_paths_in_text(before, css, self.root, {
+            "Fonts/a b.ttf": "Fonts/a b_2.otf"}), after)
 
     def test_web_font_outlines_and_references(self):
         for flavor in ("woff", "woff2"):

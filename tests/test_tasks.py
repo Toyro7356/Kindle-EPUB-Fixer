@@ -2,10 +2,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from src.epub_validator import ValidationIssue
 from src.novel_build import NovelBuildOptions
 from src.novel_source import NovelBook, NovelChapter
+from src.task_context import TaskConfig
 from src.tasks import ConversionRequest, RepairRequest, run_task
 
 
@@ -53,6 +55,21 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(result.missing_chapters, ["Missing"])
         self.assertEqual(result.errors, ["offline failure"])
         self.assertEqual(len(result.outputs), 1)
+
+    def test_long_publisher_filename_in_nested_work_directory(self):
+        original = run_task(ConversionRequest(OfflineSource(), self.options)).outputs[0]
+        work = self.root / ("w" * max(1, 88 - len(str(self.root))))
+        # Keep folder + relative entry at ~225 characters even when CI nests TEMP.
+        # The former 50-character extraction directory took that over MAX_PATH.
+        asset = "images/" + "i" * max(1, 214 - len(str(work))) + ".png"
+        with ZipFile(original, "a") as book:
+            book.writestr(asset, b"asset")
+        result = run_task(RepairRequest(original, str(self.root / "copy.epub")),
+                          config=TaskConfig(work_dir=str(work)))
+        self.assertEqual(result.status, "success", result.errors)
+        with ZipFile(result.outputs[0]) as book:
+            self.assertEqual(book.read(asset), b"asset")
+        self.assertFalse(list(work.iterdir()))
 
     def test_validation_failure_cannot_report_success(self):
         request = ConversionRequest(OfflineSource(), self.options)

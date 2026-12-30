@@ -77,7 +77,8 @@ jobs:
             throw "Missing Chinese or English release notes for $version"
           }
           $start = $startMatch.LineNumber - 1
-          $nextHeading = if ($env:IS_PRERELEASE -eq "true") { '^## \[' } else { '^## \[\d+\.\d+\.\d+\]' }
+          # Stable sections already summarize the entire beta cycle.
+          $nextHeading = '^## \['
           $nextMatch = $lines |
             Select-String -Pattern $nextHeading |
             Where-Object { $_.LineNumber -gt $startMatch.LineNumber } |

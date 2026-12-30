@@ -4,8 +4,9 @@ import lxml.etree as etree
 
 from .constants import NS_OPF
 from .content_analysis import ContentAnalysis, analyze_content
+from .opf_metadata import get_declared_languages_from_root
 from .recognition import Recognition
-from .writing_mode import VerticalStyles, vertical_meta
+from .writing_mode import VerticalStyles, vertical_meta, writing_meta
 
 
 @dataclass
@@ -30,6 +31,14 @@ class BookProfile:
     allow_direction_change: bool = False
     declared_reflowable: bool = False
     vertical_metadata: bool = False
+    traditional_rtl: bool = False
+    writing_declarations: int = 0
+    kindle_rtl_hint: bool = False
+
+    @property
+    def kindle_vertical_candidate(self) -> bool:
+        return (self.traditional_rtl and self.layout_mode == "reflowable"
+                and self.vertical_styles.predominantly_vertical_rl)
 
     @property
     def recognition(self) -> Recognition:
@@ -50,7 +59,7 @@ class BookProfile:
         confidence = "low" if not self.page_count or conflicts else ("high" if strong else "medium")
         return Recognition(confidence, "，".join(basis), conflicts)
 
-    def writing_recognition(self, convert: bool) -> Recognition:
+    def writing_recognition(self, convert: bool, add_hint: bool = False) -> Recognition:
         basis = []
         if self.vertical_metadata:
             basis.append("OPF 竖排声明")
@@ -60,6 +69,17 @@ class BookProfile:
             basis.append(f"{len(self.vertical_styles.stylesheets)} 份引用样式表含竖排声明")
         if self.has_rtl_progression:
             basis.append("从右向左翻页")
+        if self.traditional_rtl and self.vertical_styles.prose_chars:
+            styles = self.vertical_styles
+            basis.append(f"可重排正文中匹配竖排的字符占 {styles.vertical_rl_chars / styles.prose_chars:.0%}")
+        if add_hint:
+            basis.append("补充 Kindle 翻页提示 horizontal-rl")
+        elif self.kindle_rtl_hint and self.writing_declarations == 1 and not convert:
+            basis.append("保留已有 Kindle 翻页提示")
+        elif self.kindle_vertical_candidate and self.writing_declarations and not convert:
+            basis.append("请核对已有书写方向声明，未自动覆盖")
+        elif self.traditional_rtl and self.has_vertical_writing and not convert:
+            basis.append("请核对正文方向或书籍保护信息，未补充翻页提示")
         if self.has_vertical_writing:
             basis.append("执行横排兼容转换" if convert else "保留原书写方向")
         else:
@@ -113,6 +133,10 @@ def detect_book_profile(opf_path: str, content_analysis: ContentAnalysis | None 
             if vertical_meta(meta):
                 profile.has_vertical_writing = True
                 profile.vertical_metadata = True
+            if writing_meta(meta):
+                profile.writing_declarations += 1
+                if name == "primary-writing-mode" and meta_content == "horizontal-rl":
+                    profile.kindle_rtl_hint = True
 
     if spine is not None:
         if (spine.get("page-progression-direction") or "").lower() == "rtl":
@@ -151,7 +175,18 @@ def detect_book_profile(opf_path: str, content_analysis: ContentAnalysis | None 
         and (profile.comic_like_svg_page_ratio >= 0.5 or profile.image_like_page_ratio >= 0.8)
     )
 
-    profile.allow_direction_change = analysis.language.allow_direction_change and not profile.fixed_or_illustrated
+    declared = get_declared_languages_from_root(root)
+    target = analysis.language.target.lower().replace("_", "-")
+    profile.traditional_rtl = (
+        profile.has_rtl_progression and len(declared) == 1
+        and declared[0].replace("_", "-") in {"zh", "zh-tw", "zh-hant", "zh-hant-tw"}
+        and target in {"zh-tw", "zh-hant", "zh-hant-tw"}
+    )
+    profile.allow_direction_change = (
+        analysis.language.allow_direction_change and not profile.fixed_or_illustrated
+        and not profile.kindle_rtl_hint
+        and not (profile.traditional_rtl and profile.has_vertical_writing)
+    )
 
     if profile.layout_mode == "pre-paginated":
         profile.notes.append("Layout should be preserved.")

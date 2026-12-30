@@ -9,18 +9,18 @@
 
 Repair EPUBs that fail to send through Send to Kindle, lose images, or display garbled text. You can also save web novels as EPUBs by chapter or volume when you have permission to read and export them.
 
-## Download 3.0.0-beta5
+## Download 3.0.0
 
 | System | Download | Checksum |
 | --- | --- | --- |
-| Windows 10 / 11 · x64 | [Windows installer](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-Setup.exe) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-Setup.exe.sha256) |
-| Android 8.0 or later · arm64-v8a / x86_64 | [Signed APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-Android.apk) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-Android.apk.sha256) |
-| Web app · Python 3 | [Portable ZIP](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-PWA.zip) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-PWA.zip.sha256) |
+| Windows 10 / 11 · x64 | [Windows installer](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Setup.exe) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Setup.exe.sha256) |
+| Android 8.0 or later · arm64-v8a / x86_64 | [Signed APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Android.apk) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Android.apk.sha256) |
+| Web app · Python 3 | [Portable ZIP](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-PWA.zip) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-PWA.zip.sha256) |
 
-This is a [prerelease](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0-beta5). You can also download the [latest stable release](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/latest).
+[Release notes](CHANGELOG.en.md) · [All 3.0.0 downloads](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0)
 
 - **Windows** — Run the installer to update. Keep books outside the installation folder because the installer replaces its contents.
-- **Android** — Install directly over any public APK from Beta 1 through Beta 4. If you used a local debug build, save your books outside the app before uninstalling it. Uninstalling removes the app’s private copies and settings.
+- **Android** — Install over a 3.0.0 beta signed with the same certificate. If you used a local debug build, save your books outside the app before uninstalling it. Uninstalling removes the app’s private copies and settings.
 - **Web app** — Extract the ZIP and run `python start.py` in that folder. The launcher opens the local app in your browser.
 
 ## Repair an EPUB
@@ -30,6 +30,8 @@ This is a [prerelease](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/t
 3. On Windows, open the output folder from the file details. On Android, save or share a copy from the bookshelf. Check the result before sending it through Send to Kindle.
 
 Task details explain how the engine identified the layout, language and any vertical text. Review conflicting evidence before sending the book.
+
+For eligible vertical Traditional Chinese novels, the app preserves right-to-left page turns. The engine also corrects mislabeled TTF and OTF files. Kindle may show a Publisher Font option when the book includes embedded fonts. See [the repair process](docs/PROCESS_FLOW.md) for details.
 
 **If a task finishes partially**, open its details to check for missing chapters or resources. Android marks repaired files that need review with “待检查”. Check the text and illustrations before sending the book.
 

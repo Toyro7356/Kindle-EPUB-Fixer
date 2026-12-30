@@ -67,9 +67,31 @@ The profile checks the OPF and spine before using page ratios. A text chapter wi
 
 引擎先检查 OPF 的版式声明和书脊中的单页覆盖设置，再结合正文页面比例区分插图小说和整页图片。竖排分析检查行内样式、内嵌样式表，以及清单中通过链接和 `@import` 引用的本地样式表。注释、字符串或类名中的“竖排”字样不会触发转换。
 
-Layout protection and direction changes are separate decisions. For clearly Chinese or Korean novels without a fixed or image-heavy layout, Kindle compatibility can still change vertical declarations to `horizontal-tb` and right-to-left progression to left-to-right. Japanese, mixed-language, indeterminate and fixed-layout books keep their original writing and reading directions.
+### Vertical text and page turns / 竖排与翻页
 
-布局保护与阅读方向分别判断。中文或韩文证据充分的非固定版式小说，如果页面并非以图片为主，仍可执行 Kindle 兼容处理，把竖排声明改为 `horizontal-tb`，并将从右向左翻页改为从左向右翻页。日文、混排、语言不确定及固定版式书籍保留原有书写和翻页方向。
+Beta 6 checks vertical text independently of fixed inserts. For reflowable Traditional Chinese novels with an RTL spine, the engine preserves the original CSS and page order. If over half the eligible characters use `vertical-rl` and at least 120 characters match, the engine can add `<meta name="primary-writing-mode" content="horizontal-rl"/>` inside OPF metadata. This hint is specific to Kindle. Existing writing mode declarations take precedence. A successful local preview does not guarantee the same result after personal document delivery.
+
+Beta 6 单独判断正文竖排和固定插图。适用范围为原书语言标为 `zh`、`zh-TW`、`zh-Hant` 或 `zh-Hant-TW`，正文判断为繁中、全书可重排且书脊声明 `page-progression-direction="rtl"` 的小说。在可重排正文中，匹配 `vertical-rl` 的字符至少 120 个且占比超过一半时，可在 OPF 的 `metadata` 内加入下列 Kindle 提示。
+
+```xml
+<meta name="primary-writing-mode" content="horizontal-rl"/>
+```
+
+正文继续使用原 CSS，章节顺序不变。已有书写方向声明时不自动覆盖。含加密或签名清单时不加提示。仅统计线性阅读顺序中的正文，排除导航、单页固定版式和固定宽高的视口。匹配范围包括 `html`、`body` 和简单类选择器、行内声明及其本地样式表。复杂选择器、条件规则和完整 CSS 层叠仍需人工核对。书籍结构校验、Kindle Previewer 转换和实体设备下载后打开是三项不同的检查。
+
+| `--direction-mode` | 处理行为 | Behavior |
+| --- | --- | --- |
+| `auto` | 默认。符合条件时保留繁中竖排并补充提示。其他适用的中文或韩文小说沿用横排兼容处理。 | Default. Add the hint when eligible and retain existing compatibility rules for other supported novels. |
+| `preserve` | 保留原书写和翻页方向，符合条件时仍补充提示。 | Preserve writing and page directions and add the hint when eligible. |
+| `horizontal` | 对符合条件的小说改用横排和从左往右翻页。已添加的同类提示会随横排转换移除。 | Prefer horizontal text and left-to-right turns for eligible novels. Remove the corresponding Kindle hint on conversion. |
+
+日文、混排、语言不确定和整书固定版式不强制横排。三个客户端的完整修复均使用自动模式。另存横排副本时请从原书执行以下命令。已被改写为横排的文件缺少原始方向信息，无法可靠还原。
+
+Japanese, mixed-language, uncertain and fixed-layout books retain their direction. All three clients default to automatic detection. To make a horizontal fallback copy, start with the original EPUB.
+
+```powershell
+.\.venv\Scripts\python.exe main_backend.py --input original.epub --output horizontal.epub --direction-mode horizontal
+```
 
 ### Recognition details / 识别依据
 
@@ -85,7 +107,8 @@ The repair log describes layout, language and, when applicable, writing directio
 
 - `run_novel_compat_repairs`
 - `run_reflow_repairs`
-- `run_source_specific_cleanup`
+- `has_kobo_markers`
+- `add_rtl_hint`
 - `preserve_layout`
 
 This prevents high-risk cleanup from being applied to layout-sensitive books.
@@ -127,6 +150,10 @@ These only run when the book is not layout-sensitive:
 - 保守脚注规范化。
 - script and event-handler cleanup.
 - 脚本和事件处理清理。
+- Register referenced JPEG, PNG and GIF files missing from the manifest when their file signatures match. Keep missing body images visible in validation results.
+- 对正文实际引用、文件头与扩展名相符的 JPEG、PNG 和 GIF 补登记清单。正文图片缺失时保留引用并报告。
+- Remove missing stylesheet links on explicitly marked image-only covers. Remove a broken standalone CSS background only when the simple class selector is unused across the book. Preserve active rules, ambiguous paths and multi-layer backgrounds.
+- 仅在明确标记的纯图封面清理失效的样式链接。对于单独引用缺失图片的背景声明，只有简单选择器中的类在全书均未使用时才清理。保留正在使用的样式、路径有歧义的引用和多层背景。
 
 The intent is to fix common Kindle failures without flattening the author's layout.
 
@@ -148,6 +175,14 @@ The font handler prefers this order:
 Bundled Zhuque Fangsong is used for Fangsong-style aliases when appropriate.
 
 仿宋类别名在适用时会回落到内置朱雀仿宋。
+
+On reflowable books the engine cross-checks the sfnt header and glyph tables before correcting a mislabeled TTF or OTF. It updates the manifest, CSS URLs and format hints together. This correction keeps the original outlines. It is skipped for protected packages and ambiguous base URLs.
+
+对可重排书籍，引擎根据 sfnt 文件头和字形表交叉判断 TTF、OTF 是否错标。纠正扩展名时同步更新清单、样式引用和格式提示，保留原字形。遇到加密或签名元数据、基准地址有歧义时跳过此操作。
+
+Kindle Previewer for Windows may run a separate 32-bit `FontValidator.exe`. If it reports a missing `MSVCR120.dll`, check the [Microsoft Visual C++ 2013 x86 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist#visual-studio-2013-vc-120-no-longer-supported). After fixing the dependency, retry the same file and inspect the per-book log. A success summary after dismissing a loader error does not establish successful font validation.
+
+Windows 版 Kindle Previewer 可能调用单独的 32 位字体校验器。若提示缺少 `MSVCR120.dll`，检查微软 Visual C++ 2013 x86 运行库。补齐依赖后用同一份文件重试并核对单书日志。关闭加载错误弹窗后的成功汇总无法证明字体校验通过。
 
 ## Web Novel Pipeline / 网页小说管线
 

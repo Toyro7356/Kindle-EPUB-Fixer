@@ -125,16 +125,16 @@ release: v3.0.0-beta5
 
 ## 发布 / Release
 
-测试版从 `beta` 发布，正式版先合并到 `main`。更新各端版本号和 [中文首页](README.md)、[英文首页](README.en.md) 的下载链接。在 [中文日志](CHANGELOG.md) 和 [英文日志](CHANGELOG.en.md) 使用相同的 `## [版本号] - YYYY-MM-DD` 标题。预发布页仅列本次变更，正式版汇总自上一正式版以来的中文条目。两者都链接到该标签的英文日志。
+测试版从 `beta` 发布，正式版先合并到 `main`。更新各端版本号和 [中文首页](README.md)、[英文首页](README.en.md) 的下载链接。在 [中文日志](CHANGELOG.md) 和 [英文日志](CHANGELOG.en.md) 使用相同的 `## [版本号] - YYYY-MM-DD` 标题。正式版条目汇总自上一正式版以来的变化。发布工作流仅提取当前版本的中文条目，并链接到该标签的英文日志。
 
-Tag prereleases on `beta` and stable releases on `main` after merging. Update all app versions, download links in both READMEs, and matching headings in both changelogs. Prerelease notes cover that version. Stable releases include the entries since the previous stable release. Both link to the English changelog at that tag.
+Tag prereleases on `beta` and stable releases on `main` after merging. Update all app versions, download links in both READMEs, and matching headings in both changelogs. Summarize changes since the previous stable release in the new stable section. The workflow extracts only the current Chinese section and links to the English changelog at that tag.
 
 按 [Android 签名说明](android/README.md#发布签名) 在本机签名并核验证书。按照[网页验收步骤](docs/PWA.md#可重复验收)检查同一份便携包。只传递公开 APK 和网页版 ZIP，签名密钥和备份始终留在仓库外。标签中记录 SHA-256，工作流核对后附加文件和校验值。某平台不发行时，同时省略其摘要、临时标签和相关命令。
 
 Sign and verify the APK locally. Test the exact portable ZIP you plan to ship. Temporary tags point to the public files outside branch history. Actions checks the digests in the signed release tag before attaching the files. Omit the corresponding commands, digest and temporary tag for any platform you skip.
 
 ```powershell
-$version = "3.0.0-beta5"
+$version = "3.0.0"
 $apk = "dist/android/KindleEpubFixer-$version-Android.apk"
 $pwa = "dist/KindleEpubFixer-$version-PWA.zip"
 $apkHash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -144,8 +144,18 @@ $pwaBlob = git hash-object -w --no-filters -- $pwa
 $apkRef = "refs/tags/apk/$apkHash"
 $pwaRef = "refs/tags/pwa/$pwaHash"
 git commit -S -m "release: v$version"
+if ($LASTEXITCODE) { throw "Release commit failed" }
+$branches = @("beta")
+if ($version -notmatch "-") {
+    git switch main
+    if ($LASTEXITCODE) { throw "Cannot switch to main" }
+    git merge --ff-only beta
+    if ($LASTEXITCODE) { throw "Reconcile main and beta before tagging" }
+    $branches += "main"
+}
 git tag -s "v$version" -m "release: v$version" -m "Android-APK-SHA256: $apkHash" -m "PWA-ZIP-SHA256: $pwaHash"
-git push --atomic origin beta "refs/tags/v$version" "${apkBlob}:$apkRef" "${pwaBlob}:$pwaRef"
+if ($LASTEXITCODE) { throw "Release tag failed" }
+git push --atomic origin @branches "refs/tags/v$version" "${apkBlob}:$apkRef" "${pwaBlob}:$pwaRef"
 ```
 
 核对发行页、下载及校验文件后，仅移除本次传输的临时标签。工作流重跑时可从发行页取回已发布文件。

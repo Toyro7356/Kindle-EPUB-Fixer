@@ -4,7 +4,7 @@ from typing import Dict, Optional, Union
 from fontTools.ttLib import TTFont
 import lxml.etree as etree
 from .constants import NS_OPF
-from .epub_io import book_path, find_opf, opf_dir
+from .epub_io import book_path, find_opf, has_protection_metadata, opf_dir
 from .text_io import read_text_file, write_text_file
 from .utils import LogCallback, _default_log
 from .font_matching import (
@@ -30,12 +30,14 @@ from .font_scan import (
     _collect_text_characters,
 )
 from .font_conversion import (
+    _unique_path_with_suffix,
     _safe_font_filename,
     _save_sfnt,
     _materialize_imported_font,
     _subset_font,
 )
 from .font_manifest import (
+    _quote_asset_ref,
     _relative_to_base,
     _normalize_asset_href,
     _font_media_type,
@@ -44,6 +46,62 @@ from .font_manifest import (
     _rewrite_asset_paths_in_text,
     _rewrite_asset_paths_in_xhtml,
 )
+
+
+def _mislabeled_sfnt(path: Path) -> str | None:
+    """Require agreement between the sfnt signature and the actual outline tables."""
+    with path.open("rb") as stream:
+        magic = stream.read(4)
+    if path.suffix.lower() == ".ttf" and magic == b"OTTO":
+        suffix = ".otf"
+    elif path.suffix.lower() == ".otf" and magic in (b"\0\1\0\0", b"true"):
+        suffix = ".ttf"
+    else:
+        return None
+    try:
+        with TTFont(path, lazy=True) as font:
+            if "head" not in font or "cmap" not in font:
+                return None
+            if suffix == ".otf" and ("CFF " in font or "CFF2" in font) and "glyf" not in font:
+                return suffix
+            if suffix == ".ttf" and "glyf" in font and "loca" in font:
+                return suffix
+    except Exception:
+        # Leave corrupt data untouched for the output validator.
+        return None
+    return None
+
+
+def _correct_sfnt_paths(root, opf_path, tree, manifest, renamed, log):
+    if has_protection_metadata(root) or tree.xpath("//*[@xml:base]"):
+        return
+    base = Path(opf_dir(opf_path))
+    declared = {_normalize_asset_href(item.get("href", ""))
+                for item in manifest.findall(f"{{{NS_OPF}}}item")}
+    changes = []
+    for href in sorted(declared):
+        if href in renamed or href.startswith("../") or Path(href).suffix.lower() not in {".ttf", ".otf"}:
+            continue
+        path = book_path(root, base, href)
+        if path.is_file() and (suffix := _mislabeled_sfnt(path)):
+            changes.append((href, path, suffix))
+    if not changes:
+        return
+    for page in _collect_xhtml_paths(opf_path, tree):
+        try:
+            doc = etree.parse(str(page))
+        except etree.XMLSyntaxError:
+            return
+        if doc.xpath("//*[@xml:base] | //*[local-name()='base' and @href]"):
+            return
+    for href, path, suffix in changes:
+        target = _unique_path_with_suffix(path, suffix)
+        relative = _relative_to_base(target, base)
+        if relative in declared:
+            continue
+        path.rename(target)
+        renamed[href] = relative
+        log(f"按字体轮廓修正扩展名 {path.name} -> {target.name}")
 
 
 def handle_fonts(
@@ -176,6 +234,9 @@ def handle_fonts(
             embedded[family]["path"] = font_path
             embedded[family]["format"] = font_path.suffix.lower().lstrip(".")
 
+    if manifest is not None and sanitize_missing:
+        _correct_sfnt_paths(root, opf_path, tree, manifest, renamed, log)
+
     if renamed:
         for css_path in css_files:
             content = read_text_file(css_path)
@@ -194,7 +255,7 @@ def handle_fonts(
                 old_rel = _normalize_asset_href(href)
                 if old_rel in renamed:
                     new_href = renamed[old_rel]
-                    item.set("href", new_href)
+                    item.set("href", _quote_asset_ref(new_href))
                     item.set("media-type", _font_media_type(Path(new_href)))
 
     if imported_assets or renamed:

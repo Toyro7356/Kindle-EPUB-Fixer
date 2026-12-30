@@ -9,18 +9,18 @@
 
 修复 EPUB 中可能导致 Send to Kindle 发送失败、图片丢失或文字乱码的问题。也可以将有权阅读和导出的网络小说按章节或分卷保存为 EPUB。
 
-## 下载 3.0.0-beta5
+## 下载 3.0.0
 
 | 系统 | 安装包 | 校验 |
 | --- | --- | --- |
-| Windows 10 / 11 · x64 | [下载安装程序](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-Setup.exe) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-Setup.exe.sha256) |
-| Android 8.0 及以上 · arm64-v8a / x86_64 | [下载签名 APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-Android.apk) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-Android.apk.sha256) |
-| 网页版 · Python 3 | [下载便携 ZIP](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-PWA.zip) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0-beta5/KindleEpubFixer-3.0.0-beta5-PWA.zip.sha256) |
+| Windows 10 / 11 · x64 | [下载安装程序](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Setup.exe) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Setup.exe.sha256) |
+| Android 8.0 及以上 · arm64-v8a / x86_64 | [下载签名 APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Android.apk) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Android.apk.sha256) |
+| 网页版 · Python 3 | [下载便携 ZIP](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-PWA.zip) | [SHA-256](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-PWA.zip.sha256) |
 
-这是[预发布版](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0-beta5)。需要稳定版可前往[最新正式版](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/latest)。
+[正式版更新说明](CHANGELOG.md) · [3.0.0 全部下载](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/tag/v3.0.0)
 
 - **Windows** 直接运行安装包即可更新。安装目录中的文件会被替换，请将电子书保存在其他目录。
-- **Android** 公开签名版 Beta 1 至 Beta 4 可直接覆盖升级。若使用本机调试版，请先将书架中的书另存到应用外，再卸载调试版。卸载会清除应用内的书籍和设置。
+- **Android** 使用相同签名的 3.0.0 测试版可直接覆盖升级。若使用本机调试版，请先将书架中的书另存到应用外，再卸载调试版。卸载会清除应用内的书籍和设置。
 - **网页版** 解压后在该目录运行 `python start.py`，浏览器会自动打开本地应用。详见[网页版指南](docs/PWA.md)。
 
 ## 修复 EPUB
@@ -30,6 +30,8 @@
 3. 在 Windows 的文件详情中打开输出目录，或在 Android 的「书架」中另存、分享。检查修复后的副本，再用 Send to Kindle 发送。
 
 修复详情会列出版式、语言和竖排的识别依据。看到「请核对」时，可对照原书检查文字方向、翻页顺序和语言标签。
+
+符合条件的繁中小说会保留竖排和从右向左翻页。引擎会纠正错标的 TTF、OTF 及其引用。带有内嵌字体的书在 Kindle 上可能显示「出版商字体」。详见[处理流程](docs/PROCESS_FLOW.md)。
 
 **看到「部分完成」时**，打开文件详情查看缺失的章节或资源。Android 会给需要复查的修复结果加上「待检查」标记。请先核对正文和插图，再发送到 Kindle。
 

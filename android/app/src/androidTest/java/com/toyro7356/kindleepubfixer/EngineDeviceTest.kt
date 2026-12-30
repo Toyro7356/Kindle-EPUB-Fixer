@@ -95,6 +95,44 @@ class EngineDeviceTest {
         }
     }
 
+    @Test fun traditionalNovelKeepsRtlTextWithKindlePageHint() {
+        val text = "這本書寫的是我們從山城出發的故事。".repeat(20)
+        val css = ".vrtl { -epub-writing-mode: vertical-rl; }"
+        storage.work { folder ->
+            val source = File(folder, "vertical.epub")
+            ZipOutputStream(source.outputStream()).use { archive ->
+                fun write(path: String, data: String) {
+                    archive.putNextEntry(ZipEntry(path))
+                    archive.write(data.toByteArray())
+                    archive.closeEntry()
+                }
+                write("mimetype", "application/epub+zip")
+                write("META-INF/container.xml", """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                    <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                    </container>""")
+                write("book.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+                    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>山城</dc:title>
+                    <dc:language>zh-TW</dc:language><dc:identifier id="id">test</dc:identifier></metadata>
+                    <manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="s" href="a.css" media-type="text/css"/></manifest>
+                    <spine page-progression-direction="rtl"><itemref idref="a"/></spine></package>""")
+                write("a.xhtml", """<html xmlns="http://www.w3.org/1999/xhtml" class="vrtl" lang="zh-TW">
+                    <head><title>山城</title><link rel="stylesheet" href="a.css"/></head><body><p>$text</p></body></html>""")
+                write("a.css", css)
+            }
+            val request = JSONObject().put("operation", "repair").put("input", source.path).put("fonts", storage.fonts.path)
+            val result = BookEngine(context).execute(request, folder, MobileCallbacks(AtomicBoolean(false)) {})
+            ZipFile(folder.resolve(result.getJSONArray("outputs").getString(0))).use { book ->
+                fun read(name: String) = book.getInputStream(book.getEntry(name)).bufferedReader().use { it.readText() }
+                val opf = read("book.opf")
+                assertTrue(opf.contains("""page-progression-direction="rtl""""))
+                assertTrue(opf.contains("""name="primary-writing-mode" content="horizontal-rl""""))
+                assertEquals(css, read("a.css"))
+                assertTrue(read("a.xhtml").contains(text))
+            }
+        }
+    }
+
     @Test fun novelMarkupWithEmojiAndSupplementaryKanjiUsesUtf8() {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context))
         val parser = Python.getInstance().getModule("src.novel_html")

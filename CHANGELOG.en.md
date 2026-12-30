@@ -2,6 +2,22 @@
 
 [简体中文](CHANGELOG.md) · **English** · [Downloads and usage](README.en.md) · [All releases](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases)
 
+## [3.0.0] - 2026-12-30
+
+### Changes since 2.3.0
+
+- **Android and offline web apps.** Android adds batch repair, web novel conversion, font imports and a local bookshelf. The web app supports offline HTML imports, chapter previews, batch repair and bookshelf backups. Extract the portable ZIP and run `python start.py`.
+- **Vertical Traditional Chinese novels.** The engine checks the styles used by reflowable body text and excludes fixed illustrations and navigation. Eligible books keep vertical text and right-to-left page turns. When needed, the engine adds a Kindle direction hint without overriding existing declarations. Repair details explain the decision. The CLI accepts `--direction-mode` with `auto`, `preserve` or `horizontal`.
+- **Fonts and images.** The engine checks glyph tables to fix mislabeled TTF and OTF files and their CSS references while preserving publisher fonts. It registers existing images missing from the manifest and removes broken links in unused backgrounds and image-only cover stylesheets. Missing chapters or body resources are flagged for review.
+- **Volume exports.** LightNovel, ESJZone and Masiro share title, volume numbering and navigation rules. Review and rename volumes before combining or exporting them individually. The app writes one volume at a time and asks for confirmation again if a purchase count or total changes. The web app does not support purchases.
+- **Windows improvements.** Better display scaling, startup and window restoration. Cancelling extraction during an upgrade keeps the previous version available. The optional Fake IP setting for proxies such as Mihomo allows connections to local and private addresses. It is off by default. Use it only with trusted sources.
+
+### Downloads and upgrades
+
+- [Windows x64](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Setup.exe) · [Signed APK for Android 8.0+](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Android.apk) · [Portable web app](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-PWA.zip)
+- Android uses the existing certificate and can update 3.0.0 betas signed with that certificate in place. The Windows installer has no Authenticode signature. Verify your download against the matching `.sha256` file.
+- Check a repaired copy on your Kindle. Kindle Previewer and personal documents delivered through Send to Kindle can render differently.
+
 ## [3.0.0-beta5] - 2026-12-26
 
 - LightNovel.fun, ESJZone and Masiro share one catalog format. Edit book and volume names, merge volumes in source order or export them separately. Merged books retain parent folders. Chapters stay in a flat list when the source has no reliable groups.

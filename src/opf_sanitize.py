@@ -7,6 +7,7 @@ import lxml.etree as etree
 from .book_profile import BookProfile, detect_book_profile
 from .constants import NS_OPF
 from .epub_io import book_path, opf_dir
+from .writing_mode import writing_meta
 
 
 NS_XMLENC = "http://www.w3.org/2001/04/xmlenc#"
@@ -43,7 +44,8 @@ def remove_stale_encryption_xml(temp_dir: str) -> bool:
     return True
 
 
-def sanitize_opf_for_kindle(opf_path: str, book_type: str, preserve_layout: bool = False) -> None:
+def sanitize_opf_for_kindle(opf_path: str, book_type: str, preserve_layout: bool = False,
+                            *, add_rtl_hint: bool = False) -> None:
     tree = etree.parse(opf_path)
     root = tree.getroot()
 
@@ -58,6 +60,9 @@ def sanitize_opf_for_kindle(opf_path: str, book_type: str, preserve_layout: bool
             if not preserve_layout and book_type == "novel" and prop.startswith("rendition:") and prop != "rendition:layout":
                 metadata.remove(meta)
                 continue
+        if add_rtl_hint and not any(writing_meta(m) for m in metadata.findall(f"{{{NS_OPF}}}meta")):
+            # This Kindle-specific package hint does not change the CSS writing mode.
+            etree.SubElement(metadata, f"{{{NS_OPF}}}meta", name="primary-writing-mode", content="horizontal-rl")
 
     manifest = root.find(f"{{{NS_OPF}}}manifest")
     if manifest is not None:

@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 from typing import Callable, Literal
 
-from .core import process_epub, resolve_output_path
+from .core import DirectionMode, process_epub, resolve_output_path
 from .font_handler import ImportedFontSpec
 from .novel_build import NovelBuildOptions, iter_novel_epubs
 from .novel_source import NovelBook, NovelSource
@@ -20,6 +20,7 @@ class RepairRequest:
     output: str | None = None
     imported_fonts: dict[str, str | ImportedFontSpec] | None = None
     strict_package: bool = True
+    direction_mode: DirectionMode = "auto"
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ def _execute(request, progress, stopped):
             with tempfile.TemporaryDirectory(dir=target.parent) as work:
                 staged = Path(work) / "output.epub"
                 process_epub(request.input, str(staged), log, request.imported_fonts,
+                             direction_mode=request.direction_mode,
                              strict_package=request.strict_package, check_active=check, on_validation=validated)
                 check()
                 staged.replace(target)

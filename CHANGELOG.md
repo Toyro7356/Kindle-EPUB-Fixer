@@ -2,6 +2,22 @@
 
 **简体中文** · [English](CHANGELOG.en.md) · [下载与使用](README.md) · [全部版本](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases)
 
+## [3.0.0] - 2026-12-30
+
+### 从 2.3.0 升级
+
+- **新增 Android 和离线网页版。** Android 支持批量修复、网络小说转制、字体导入和本地书架。网页版支持离线导入 HTML、章节预览、批量修复和书架备份。解压网页便携包后运行 `python start.py`。
+- **保留繁中竖排小说的阅读方向。** 引擎根据可重排正文实际使用的样式判断竖排，排除固定插图和目录的影响。符合条件的书会保留从右向左翻页，并在缺少声明时补充 Kindle 方向提示。修复详情会列出判断依据。命令行可用 `--direction-mode` 选择 `auto`、`preserve` 或 `horizontal`。
+- **修正字体和图片引用。** 根据字形表纠正错标的 TTF、OTF 和相关样式，保留出版商字体。补登记书内已有的图片，清理未使用的失效背景和纯图封面的失效样式链接。缺章或正文资源缺失时显示「部分完成」，方便逐项核对。
+- **改善分卷导出。** 轻之国度、ESJZone 和真白萌统一书名、卷号和目录处理。支持逐卷核对、改名和合并，多卷作品逐卷写入。付费项目数量或总价变化时需重新确认，网页版不提供购买功能。
+- **改善 Windows 安装和使用体验。** 优化高分屏显示、启动速度和窗口恢复。升级时取消解包可保留旧版。使用 Mihomo 等代理时可在网络设置中开启「兼容 Fake IP」。该选项允许访问本机和内网，默认关闭，仅建议用于可信内容。
+
+### 下载与升级
+
+- [Windows x64](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Setup.exe) · [Android 8.0+ 签名 APK](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-Android.apk) · [网页版便携包](https://github.com/Toyro7356/Kindle-EPUB-Fixer/releases/download/v3.0.0/KindleEpubFixer-3.0.0-PWA.zip)
+- Android 沿用原签名，可直接覆盖升级同签名的 3.0.0 测试版。Windows 安装程序未签署 Authenticode。使用下方对应的 `.sha256` 文件核对下载内容。
+- 发送前请检查修复副本。Kindle Previewer 和 Send to Kindle 投递到设备后的显示可能有差异。
+
 ## [3.0.0-beta5] - 2026-12-26
 
 - 轻之国度、ESJZone 和真白萌共用分卷目录。可修改书名和卷名，按原站顺序合并或逐卷导出。合并时保留上级目录，没有可靠分卷时保留章节列表。

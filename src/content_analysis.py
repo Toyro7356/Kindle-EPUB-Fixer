@@ -128,6 +128,12 @@ def analyze_content(opf_path: str) -> ContentAnalysis:
         item.get("idref") for item in root.findall(f"{{{NS_OPF}}}spine/{{{NS_OPF}}}itemref")
         if item.get("linear", "").lower() != "no"
     }
+    spine = root.find(f"{{{NS_OPF}}}spine")
+    rtl = spine is not None and spine.get("page-progression-direction") == "rtl"
+    fixed_items = {
+        ref.get("idref") for ref in root.findall(f"{{{NS_OPF}}}spine/{{{NS_OPF}}}itemref")
+        if "rendition:layout-pre-paginated" in ref.get("properties", "").lower().split()
+    }
 
     for item in items:
         href = unquote(item.get("href", ""))
@@ -152,8 +158,8 @@ def analyze_content(opf_path: str) -> ContentAnalysis:
         has_kobo_marker_text = has_kobo_marker_text or any(
             meta.get("name", "").strip().lower() == "adept.expected.resource" for meta in root_elem.iter("{*}meta")
         )
-        styles.add_page(href, root_elem)
-        if "nav" in item.get("properties", "").split() or (reading_order and item.get("id") not in reading_order):
+        if "nav" in item.get("properties", "").split() or (spine is not None and item.get("id") not in reading_order):
+            styles.add_page(href, root_elem)
             continue
         page_count += 1
         has_viewport_meta, resolution = viewport_info(root_elem)
@@ -163,6 +169,11 @@ def analyze_content(opf_path: str) -> ContentAnalysis:
         p_count = len(body.findall(f".//{{{NS_XHTML}}}p")) if body is not None else 0
         text = "".join(body.itertext()).strip() if body is not None else ""
         text_len = len(text)
+        prose_chars = 0
+        if rtl and body is not None and resolution is None and item.get("id") not in fixed_items:
+            prose = body.xpath('.//text()[not(ancestor::*[local-name()="script" or local-name()="style"])]')
+            prose_chars = sum(len(part) for node in prose for part in node.split())
+        styles.add_page(href, root_elem, prose_chars)
         if body is not None:
             languages.add(href, root_elem, body, text)
         img_count = len(root_elem.findall(f".//{{{NS_XHTML}}}img"))

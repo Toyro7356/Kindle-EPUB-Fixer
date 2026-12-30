@@ -20,6 +20,10 @@ MAX_BOOK_BYTES = 2 * 1024**3
 FREE_SPACE_RESERVE = 128 * 1024**2
 
 
+def has_protection_metadata(root: Path) -> bool:
+    return any((root / "META-INF" / name).is_file() for name in ("encryption.xml", "signatures.xml"))
+
+
 def book_path(root: Path, base: Path, reference: str) -> Path:
     """Keep raw filesystem references and their URI-decoded forms in this book."""
     root = root.resolve()

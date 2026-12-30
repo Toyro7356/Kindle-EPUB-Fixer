@@ -18,7 +18,7 @@ internal static class InstallerSmoke
         if (!ok) throw new InvalidOperationException(message);
     }
 
-    private static void Version(string path)
+    private static string Version(string path)
     {
         var info = new ProcessStartInfo(path, "--version")
         {
@@ -28,8 +28,10 @@ internal static class InstallerSmoke
         info.EnvironmentVariables["PATH"] = Environment.SystemDirectory;
         using (var child = Process.Start(info))
         {
-            Check(child.WaitForExit(30000) && child.ExitCode == 0 && child.StandardOutput.ReadToEnd().Contains("version"),
-                  "Backend dependencies could not be resolved");
+            Check(child.WaitForExit(30000) && child.ExitCode == 0, "Backend dependencies could not be resolved");
+            var result = child.StandardOutput.ReadToEnd().Trim();
+            Check(result.Contains("version"), "Missing backend version");
+            return result;
         }
     }
 
@@ -83,12 +85,14 @@ internal static class InstallerSmoke
         File.WriteAllText(config, "{}");
         File.WriteAllText(font, "fixture");
         Installer.InstallFiles(current, install, null, CancellationToken.None);
-        Version(backend);
+        var currentVersion = Version(backend);
         Check(File.Exists(Path.Combine(install, "Backend", "_internal", "base_library.zip")), "Runtime missing");
         Check(File.Exists(Path.Combine(install, "Uninstall.exe")), "Uninstaller missing");
         Console.WriteLine("Clean install, runtime lookup OK");
         Installer.InstallFiles(previous, install, null, CancellationToken.None);
-        Version(oldBackend);
+        Check(File.Exists(oldBackend) != File.Exists(backend), "Expected one previous backend");
+        var previousBackend = File.Exists(oldBackend) ? oldBackend : backend;
+        var previousVersion = Version(previousBackend);
         var abort = new Abort();
         try
         {
@@ -96,12 +100,13 @@ internal static class InstallerSmoke
             throw new InvalidOperationException("Cancellation ignored");
         }
         catch (OperationCanceledException) { }
-        Check(!File.Exists(backend) && Directory.GetDirectories(root).Length == 2, "Cancelled files left behind");
-        Version(oldBackend);
+        Check(File.Exists(oldBackend) != File.Exists(backend) && Directory.GetDirectories(root).Length == 2,
+              "Cancelled files left behind");
+        Check(Version(previousBackend) == previousVersion, "Cancellation replaced previous backend");
         Console.WriteLine("Cancellation kept previous version OK");
         Installer.InstallFiles(current, install, null, CancellationToken.None);
         Check(!File.Exists(oldBackend), "Stale one-file backend");
-        Version(backend);
+        Check(Version(backend) == currentVersion, "Upgrade did not install current backend");
         Console.WriteLine("Upgrade and dependencies OK");
         if (args.Length == 3) Repair(backend, args[2], root);
         var targets = Installer.UninstallDirectories(install, settings, false);

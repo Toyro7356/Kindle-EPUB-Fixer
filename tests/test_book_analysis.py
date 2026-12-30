@@ -21,6 +21,7 @@ from src.vertical_fix import fix_vertical_writing_mode
 DC = "http://purl.org/dc/elements/1.1/"
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 ZH = "这是一个关于山谷的故事，我们在这里看见了春天。" * 10
+TW = "這是一本寫給旅人的書，我們從這裡出發，來到風中的山城。" * 12
 JA = "これは山あいの町で暮らしている少女たちの物語です。" * 10
 KO = "산골 마을에서 살고 있는 소녀들의 이야기입니다." * 10
 RESPONSIVE = '<meta name="viewport" content="width=device-width, initial-scale=1.0"/>'
@@ -71,6 +72,109 @@ class BookAnalysisTests(unittest.TestCase):
 
     def direction(self):
         return etree.parse(self.opf).find("{*}spine").get("page-progression-direction")
+
+    def hints(self):
+        return etree.parse(self.opf).xpath('//*[local-name()="meta" and @name="primary-writing-mode"]/@content')
+
+    def test_traditional_vertical_mixed_layout_preserves_css_spine_and_prose(self):
+        css = {"main.css": '@import url("sub.css");',
+               "sub.css": '@import "main.css"; html, .hltr {writing-mode:horizontal-tb}'
+                          '.vrtl {-epub-writing-mode:vertical-rl; -webkit-writing-mode:vertical-rl}'}
+        self.make_book(["封面", TW], languages=("zh-TW",), head=LINK, css=css, rtl=True,
+                       metadata='<meta property="rendition:layout">reflowable</meta>',
+                       spine_properties="rendition:layout-pre-paginated")
+        for i, cls in enumerate(("hltr", "vrtl")):
+            page = self.page(i)
+            page.set("class", cls)
+            page.getroottree().write(str(self.root / f"Text/{i}.xhtml"), encoding="utf-8")
+        logs = []
+        for _ in range(2):
+            process_files(str(self.root), log=logs.append)
+            self.assertEqual(self.hints(), ["horizontal-rl"])
+            self.assertEqual(self.languages(), ["zh-TW"])
+            self.assertEqual(self.direction(), "rtl")
+            self.assertEqual(self.page(1).findtext("{*}body"), TW)
+            self.assertEqual(self.page(0).get("class"), "hltr")
+            self.assertEqual(etree.parse(self.opf).xpath("//*[local-name()='itemref']/@idref"), ["p0", "p1"])
+            for name, original in css.items():
+                self.assertEqual((self.root / "Styles" / name).read_text("utf-8"), original)
+        self.assertEqual(sum("补充 Kindle" in line for line in logs), 1)
+        self.assertFalse(any("Downgraded" in line for line in logs))
+
+    def test_vertical_body_and_horizontal_fallback_do_not_leave_conflicting_hint(self):
+        for language in ("zh-TW", "zh-Hant", "zh-Hant-TW"):
+            with self.subTest(language=language):
+                self.make_book([TW], languages=(language,), head=LINK, css={"main.css": VERTICAL}, rtl=True)
+                process_files(str(self.root))
+                self.assertEqual((self.hints(), self.direction()), (["horizontal-rl"], "rtl"))
+                process_files(str(self.root), direction_mode="horizontal")
+                self.assertEqual((self.hints(), self.direction()), ([], "ltr"))
+                self.assertIn("horizontal-tb", (self.root / "Styles/main.css").read_text("utf-8"))
+
+    def test_hint_requires_active_vertical_prose(self):
+        for css in (".unused {writing-mode:vertical-rl}", "body {writing-mode:vertical-lr}",
+                    "@media print {" + VERTICAL + "}", '@import "sub.css" print;',
+                    '@supports (writing-mode:vertical-rl) {' + VERTICAL + "}",
+                    '/* ' + VERTICAL + ' */ body::after {content:"writing-mode:vertical-rl;"}',
+                    "html{writing-mode:vertical-rl}body{writing-mode:horizontal-tb}",
+                    "body{writing-mode:vertical-rl;writing-mode:horizontal-tb}"):
+            with self.subTest(css=css):
+                self.make_book([TW], languages=("zh-TW",), rtl=True, head=LINK,
+                               css={"main.css": css, "sub.css": VERTICAL})
+                process_files(str(self.root))
+                self.assertEqual(self.hints(), [])
+
+    def test_direction_evidence_is_per_page_and_weighted_by_prose(self):
+        for properties in ("", "rendition:layout-pre-paginated"):
+            self.make_book([TW * 2, TW], languages=("zh-TW",), rtl=True, head=LINK,
+                           css={"main.css": VERTICAL}, spine_properties=properties)
+            page = self.page(1)
+            page.find("{*}head").remove(page.find(".//{*}link"))
+            page.getroottree().write(str(self.root / "Text/1.xhtml"), encoding="utf-8")
+            process_files(str(self.root))
+            self.assertEqual(self.hints(), [] if properties else ["horizontal-rl"])
+
+    def test_rtl_hint_protects_existing_declarations_and_other_layouts(self):
+        existing = '<meta name="primary-writing-mode" content="vertical-rl"/>'
+        for meta, rtl, head in ((existing, True, ""), ("", False, ""), ("", True, FIXED),
+                                ('<meta property="rendition:layout">pre-paginated</meta>', True, ""),
+                                ('<meta property="rendition:writing-mode">vertical-rl</meta>', True, "")):
+            with self.subTest(meta=meta, rtl=rtl, head=head):
+                self.make_book([TW], languages=("zh-TW",), head=head + LINK,
+                               css={"main.css": VERTICAL}, rtl=rtl, metadata=meta)
+                process_files(str(self.root))
+                self.assertEqual(self.hints(), ["vertical-rl"] if meta == existing else [])
+                if rtl:
+                    self.assertEqual(self.direction(), "rtl")
+                    self.assertEqual((self.root / "Styles/main.css").read_text("utf-8"), VERTICAL)
+
+    def test_explicit_preserve_and_unknown_direction(self):
+        self.make_book([ZH], head=LINK, css={"main.css": VERTICAL}, rtl=True)
+        process_files(str(self.root), direction_mode="preserve")
+        self.assertEqual(self.direction(), "rtl")
+        self.assertEqual(self.hints(), [])
+        self.assertEqual((self.root / "Styles/main.css").read_text("utf-8"), VERTICAL)
+        with self.assertRaises(ValueError):
+            process_files(str(self.root), direction_mode="unknown")
+
+    def test_protected_packages_get_no_direction_hint(self):
+        for name in ("encryption.xml", "signatures.xml"):
+            self.make_book([TW], languages=("zh-TW",), head=LINK, css={"main.css": VERTICAL}, rtl=True)
+            marker = self.root / "META-INF" / name
+            marker.write_text("<root/>", encoding="utf-8")
+            process_files(str(self.root))
+            self.assertEqual((self.hints(), self.direction()), ([], "rtl"))
+            marker.unlink()
+
+    def test_hint_uses_inline_body_direction_but_not_a_vertical_caption(self):
+        for on_body in (False, True):
+            self.make_book([f'<p style="writing-mode:vertical-rl">{TW}</p>'], languages=("zh-TW",), rtl=True)
+            if on_body:
+                page = self.page()
+                page.find("{*}body").set("style", "writing-mode:vertical-rl")
+                page.getroottree().write(str(self.root / "Text/0.xhtml"), encoding="utf-8")
+            process_files(str(self.root))
+            self.assertEqual(self.hints(), ["horizontal-rl"] if on_body else [])
 
     def test_generated_novel_round_trip(self):
         book = NovelBook("山谷", "作家", "", chapters=[NovelChapter("序", f"<p>{ZH}こんにちは、はじめまして。</p>")])
